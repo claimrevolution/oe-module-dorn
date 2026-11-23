@@ -49,12 +49,16 @@ $installedVersion = Bootstrap::MODULE_VERSION;
                 </div>
                 <div class="card-body">
                     <ul class="mb-0">
-                        <li><?php echo xlt("Authority"); ?>: <?php echo text($connectivityInfo->client_authority); ?></li>
-                        <li><?php echo xlt("Client ID"); ?>: <?php echo text($connectivityInfo->clientId); ?></li>
-                        <li><?php echo xlt("Client Scope"); ?>: <?php echo text($connectivityInfo->client_scope); ?></li>
+                        <li><?php echo xlt("Environment"); ?>: <?php echo text($connectivityInfo->environment); ?></li>
+                        <li><?php echo xlt("Identity Provider (ZITADEL)"); ?>: <?php echo text($connectivityInfo->zitadelAuthority); ?></li>
+                        <li><?php echo xlt("Project"); ?>: <?php echo text($connectivityInfo->zitadelProjectId); ?></li>
+                        <li><?php echo xlt("Service User ID"); ?>: <?php echo $connectivityInfo->keyInfo !== null ? text($connectivityInfo->keyInfo['userId']) : xlt("No key configured (see the Setup tab)"); ?></li>
                         <li><?php echo xlt("API Server"); ?>: <?php echo text($connectivityInfo->api_server); ?></li>
                         <li><?php echo xlt("Account Number"); ?>: <?php echo text($connectivityInfo->accountNumber); ?></li>
                         <li><?php echo xlt("Token"); ?>: <?php echo $connectivityInfo->hasToken ? xlt("Yes") : xlt("No"); ?></li>
+                        <?php if ($connectivityInfo->tokenError !== '') { ?>
+                            <li class="text-danger"><?php echo xlt("Sign-in error"); ?>: <?php echo text($connectivityInfo->tokenError); ?></li>
+                        <?php } ?>
                     </ul>
                 </div>
             </div>

@@ -12,36 +12,28 @@
 
  namespace OpenEMR\Modules\Dorn;
 
-use OpenEMR\BC\ServiceContainer;
-use OpenEMR\Common\Crypto\CryptoGen;
 use OpenEMR\Services\Globals\GlobalSetting;
 
 class GlobalConfig
 {
     public const CONFIG_OPTION_API_URL = 'oe_dorn_api_url';
     public const CONFIG_OPTION_ENVIRONMENT = 'oe_dorn_config_environment';
-    public const CONFIG_OPTION_CLIENTID = 'oe_dorn_config_clientid';
-    public const CONFIG_OPTION_CLIENTSECRET = 'oe_dorn_config_clientsecret';
-    public const CONFIG_OPTION_SCOPE = 'oe_dorn_config_scope';
-    public const CONFIG_OPTION_AUTHORITY = 'oe_dorn_config_authority';
-
 
     public const CONFIG_ENABLE_MENU = "oe_dorn_config_add_menu_button";
 
-    private readonly CryptoGen $cryptoGen;
+    /**
+     * ZITADEL instance (issuer) and ClaimRev project (the token audience) per environment.
+     * Production uses the production instance; Staging and Development use the staging
+     * instance, which is the one the development DORN API accepts.
+     */
+    public const ZITADEL = [
+        'P' => ['authority' => 'https://auth.claimrev.com', 'projectId' => '394259562464542723'],
+        'S' => ['authority' => 'https://auth-staging.claimrev.com', 'projectId' => '394262572515196931'],
+        'D' => ['authority' => 'https://auth-staging.claimrev.com', 'projectId' => '394262572515196931'],
+    ];
 
     public function __construct(private array $globalsArray)
     {
-        // ServiceContainer::getCrypto() returns the core crypto service. Type the
-        // property as the concrete CryptoGen (present on 7.x and 8.x) rather than
-        // CryptoInterface, which only exists on 8.x — on 7.x the empty
-        // CryptoInterfaceShim is aliased in and CryptoGen does not implement it,
-        // so an interface-typed property would TypeError on assignment.
-        $crypto = ServiceContainer::getCrypto();
-        if (!$crypto instanceof CryptoGen) {
-            throw new \RuntimeException('ServiceContainer::getCrypto() did not return a CryptoGen instance');
-        }
-        $this->cryptoGen = $crypto;
     }
 
     /**
@@ -61,34 +53,21 @@ class GlobalConfig
         return true;
     }
 
-    public function getClientId()
+    /** P, S or D; anything else is treated as production. */
+    public function getEnvironment(): string
     {
-        return $this->getGlobalSetting(self::CONFIG_OPTION_CLIENTID);
-    }
-    public function getClientSecret()
-    {
-        $encryptedValue = $this->getGlobalSetting(self::CONFIG_OPTION_CLIENTSECRET);
-        return $this->cryptoGen->decryptStandard(is_string($encryptedValue) ? $encryptedValue : null);
+        $environment = strtoupper(trim((string) $this->getGlobalSetting(self::CONFIG_OPTION_ENVIRONMENT)));
+        return array_key_exists($environment, self::ZITADEL) ? $environment : 'P';
     }
 
-    public function getClientScope()
+    public function getZitadelAuthority(): string
     {
-        if ($this->getGlobalSetting(self::CONFIG_OPTION_ENVIRONMENT) == "S") {
-            return "https://stagingclaimrevcom.onmicrosoft.com/portal/api/.default";
-        } elseif ($this->getGlobalSetting(self::CONFIG_OPTION_ENVIRONMENT) == "D") {
-            return "https://claimrevportaldevelopment.onmicrosoft.com/labs.claimrev.com/.default";
-        }
-        return "https://portalclaimrev.onmicrosoft.com/portal/api/.default";
+        return self::ZITADEL[$this->getEnvironment()]['authority'];
     }
 
-    public function getClientAuthority()
+    public function getZitadelProjectId(): string
     {
-        if ($this->getGlobalSetting(self::CONFIG_OPTION_ENVIRONMENT) == "S") {
-            return "https://stagingclaimrevcom.b2clogin.com/stagingclaimrevcom.onmicrosoft.com/B2C_1_sign-in-service/oauth2/v2.0/token";
-        } elseif ($this->getGlobalSetting(self::CONFIG_OPTION_ENVIRONMENT) == "D") {
-            return "https://claimrevportaldevelopment.b2clogin.com/claimrevportaldevelopment.onmicrosoft.com/B2C_1_sign-in-service/oauth2/v2.0/token";
-        }
-        return "https://portalclaimrev.b2clogin.com/portalclaimrev.onmicrosoft.com/B2C_1_sign-in-service/oauth2/v2.0/token";
+        return self::ZITADEL[$this->getEnvironment()]['projectId'];
     }
 
     public function getApiServer()
@@ -105,8 +84,8 @@ class GlobalConfig
     {
         $settings = [
             self::CONFIG_OPTION_ENVIRONMENT => [
-                'title' => 'ClaimRev Environment (P=Production)'
-                ,'description' => 'The system you connect to. P for production'
+                'title' => 'ClaimRev Environment (P=Production, S=Staging, D=Development)'
+                ,'description' => 'The system you connect to. Sign-in uses the ZITADEL key on the DORN Setup tab, which must come from the same environment.'
                 ,'type' => GlobalSetting::DATA_TYPE_TEXT
                 ,'default' => 'P'
             ],
@@ -114,18 +93,6 @@ class GlobalConfig
                 'title' => 'API URL'
                 ,'description' => 'The api system you to connect to'
                 ,'type' => GlobalSetting::DATA_TYPE_TEXT
-                ,'default' => ''
-            ]
-            ,self::CONFIG_OPTION_CLIENTID => [
-                'title' => 'Client ID'
-                ,'description' => 'Contact ClaimRev for the client ID'
-                ,'type' => GlobalSetting::DATA_TYPE_TEXT
-                ,'default' => ''
-            ]
-            ,self::CONFIG_OPTION_CLIENTSECRET => [
-                'title' => 'ClaimRev Client Secret'
-                ,'description' => 'Contact ClaimRev for this value'
-                ,'type' => GlobalSetting::DATA_TYPE_ENCRYPTED
                 ,'default' => ''
             ]
             ,self::CONFIG_ENABLE_MENU => [

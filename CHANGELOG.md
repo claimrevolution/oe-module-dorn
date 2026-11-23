@@ -1,3 +1,30 @@
+# 2.0.0
+**Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer
+accepts B2C tokens, so after upgrading each site must upload a ZITADEL key before
+the module can reach DORN.
+
+Upgrade steps:
+1. Run **Setup > Run Upgrade** for the module (creates `mod_dorn_auth`; the Setup
+   tab also creates it on first save).
+2. Check **ClaimRev Environment** in Globals (P, S or D).
+3. On the new **Setup** tab, upload the ZITADEL service-user key file from ClaimRev
+   and press **Save Key and Test Connection**.
+
+Changes:
+- New `ZitadelAuth` (key-file parsing, RS256 assertion, JWT-bearer token request)
+  and `ZitadelKeyStore` (encrypted key and cached token), ported from ClaimRev
+  Connect 2.2.0.
+- New **Setup** tab: upload, test and remove the key. The connection test tells
+  apart a key ZITADEL refused, a token the DORN API refused (401), and a service
+  user that isn't linked to a DORN account (403).
+- **Connectivity** tab shows the ZITADEL instance, project, service user and any
+  sign-in error instead of the B2C client settings.
+- Removed the B2C **Client ID** and **Client Secret** globals.
+- A sign-in failure is logged and the call goes out without a token, so pages show
+  their usual API error rather than a fatal error.
+- Requires PHP 8.1 or later.
+- Unit tests (PHPUnit) and a GitHub Actions workflow.
+
 # 1.0.2
 - Fix the blank **Account Number** on the Connectivity tab. The API client now
   sends an `Accept: application/json` header, so bare-string lab-api endpoints

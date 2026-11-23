@@ -5,3 +5,8 @@
 *.tgz
 *.pl
 bash.exe.stackdump
+
+vendor/
+composer.lock
+.phpunit.cache/
+.phpunit.result.cache

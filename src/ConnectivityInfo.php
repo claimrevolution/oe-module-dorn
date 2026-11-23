@@ -23,11 +23,14 @@ use OpenEMR\Modules\Dorn\Compat\KernelCompat;
 
 class ConnectivityInfo
 {
-    public string $client_authority = '';
-    public string $clientId = '';
-    public string $client_scope = '';
+    public string $environment = '';
+    public string $zitadelAuthority = '';
+    public string $zitadelProjectId = '';
     public string $api_server = '';
+    /** @var array{keyId: string, userId: string, keyExpires: string, updatedAt: string}|null */
+    public ?array $keyInfo = null;
     public bool $hasToken = false;
+    public string $tokenError = '';
     public string $accountNumber = '';
 
     public function __construct()
@@ -36,23 +39,25 @@ class ConnectivityInfo
             $bootstrap = new Bootstrap(KernelCompat::resolve()->getEventDispatcher());
             $globalsConfig = $bootstrap->getGlobalConfig();
 
-            $clientId = $globalsConfig->getClientId();
-            $this->clientId = is_string($clientId) ? $clientId : '';
-            $this->client_authority = (string) $globalsConfig->getClientAuthority();
-            $this->client_scope = (string) $globalsConfig->getClientScope();
+            $this->environment = $globalsConfig->getEnvironment();
+            $this->zitadelAuthority = $globalsConfig->getZitadelAuthority();
+            $this->zitadelProjectId = $globalsConfig->getZitadelProjectId();
             $this->api_server = (string) $globalsConfig->getApiServer();
+            $this->keyInfo = ZitadelKeyStore::getKeyInfo();
         } catch (\Throwable) {
             return;
         }
 
         try {
             $token = ConnectorApi::getAccessToken();
-            $this->hasToken = is_string($token) && $token !== '';
+            $this->hasToken = $token !== '';
             if ($this->hasToken) {
                 $this->accountNumber = ConnectorApi::getAccountNumber();
             }
+        } catch (DornAuthenticationException $e) {
+            $this->tokenError = $e->getMessage();
         } catch (\Throwable) {
-            // Leave hasToken/accountNumber at their defaults on any failure.
+            // Leave hasToken/accountNumber at their defaults on any other failure.
         }
     }
 }
