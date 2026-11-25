@@ -28,8 +28,9 @@ if (!empty($_POST)) {
     CsrfHelper::checkCsrfInput(INPUT_POST, dieOnFail: true);
 }
 
-if (!AclMain::aclCheckCore('admin', 'users')) {
-    AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: Get Lab Results", xl("Get Lab Results"));
+// Same ACL as results.php, which opens this popup.
+if (!AclMain::aclCheckCore('patients', 'lab')) {
+    AccessDeniedHelper::denyWithTemplate("ACL check failed for patients/lab: Get Lab Results", xl("Get Lab Results"));
 }
 
 $resultsGuid = $_REQUEST['resultGuid'] ?? '';

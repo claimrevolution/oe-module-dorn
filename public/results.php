@@ -18,8 +18,8 @@ use OpenEMR\Common\Acl\AccessDeniedHelper;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Core\Header;
-use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Modules\Dorn\ConnectorApi;
+use OpenEMR\Modules\Dorn\DisplayHelper;
 
 //this is needed along with setupHeader() to get the pop up to appear
 
@@ -28,13 +28,17 @@ if (!AclMain::aclCheckCore('patients', 'lab')) {
     AccessDeniedHelper::denyWithTemplate("ACL check failed for patients/lab: DORN Pending Results", xl("DORN Pending Results"));
 }
 
+$datas = [];
+$apiErrors = [];
+$apiUnreachable = false;
 if (!empty($_POST)) {
     if (isset($_POST['SubmitButton'])) {
         //check if form was submitted
-        $datas = ConnectorApi::searchPendingLabResults($_POST['form_labAcctNumber'], $_POST['form_startDateTime'], $_POST['form_endDateTime']);
-        if ($datas == null) {
-            $datas = [];
-        }
+        $response = ConnectorApi::searchPendingLabResults($_POST['form_labAcctNumber'] ?? '', $_POST['form_startDateTime'] ?? '', $_POST['form_endDateTime'] ?? '');
+        $apiUnreachable = $response === '';
+        $split = DisplayHelper::splitErrorRows($response);
+        $datas = $split['rows'];
+        $apiErrors = $split['errors'];
     }
 }
 
@@ -42,7 +46,7 @@ if (!empty($_POST)) {
 <!DOCTYPE html>
 <html>
 <head>
-    <?php Header::setupHeader(['datetime-picker']); ?>
+    <?php Header::setupHeader(['opener']); ?>
     <title><?php echo xlt("DORN Pending Results"); ?>  </title>
 </head>
 <script>
@@ -50,26 +54,22 @@ if (!empty($_POST)) {
         // dialog calls restoreSession() to keep session alive
         // will keep
         top.restoreSession();
-        let addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Edit Mode"); ?>;
+        let addTitle = '<i class="fa fa-download" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Import Results"); ?>;
         let scriptTitle = 'get_lab_results.php?resultGuid=' + encodeURIComponent(resultGuid) + '&csrf_token_form=' + <?php echo js_url(CsrfHelper::collectCsrfToken()); ?>;
         dlgopen(scriptTitle, '_blank', 800, 750, false, addTitle);
     }
 
-    function ackResults(resultGuid, isRejected) {
+    // Reject only: accepting is part of the import (ReceiveHl7Results ACKs a result once it is
+    // filed), so a standalone accept would take the result off DORN without importing it.
+    function rejectResults(resultGuid) {
+        if (!confirm(<?php echo xlj("Reject these results? The lab will be told they were not accepted and they will not be imported."); ?>)) {
+            return;
+        }
         top.restoreSession();
-        let addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Results"); ?>;
-        let scriptTitle = 'ack_lab_results.php?resultGuid=' + encodeURIComponent(resultGuid) + '&rejectResults=' + encodeURIComponent(isRejected) + '&csrf_token_form=' + <?php echo js_url(CsrfHelper::collectCsrfToken()); ?>;
+        let addTitle = '<i class="fa fa-ban" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Reject Results"); ?>;
+        let scriptTitle = 'ack_lab_results.php?resultGuid=' + encodeURIComponent(resultGuid) + '&rejectResults=true&csrf_token_form=' + <?php echo js_url(CsrfHelper::collectCsrfToken()); ?>;
         dlgopen(scriptTitle, '_blank', 800, 750, false, addTitle);
     }
-
-    $(function () {
-        $('.datepicker').datetimepicker({
-            <?php $datetimepicker_timepicker = false; ?>
-            <?php $datetimepicker_showseconds = false; ?>
-            <?php $datetimepicker_formatInput = false; ?>
-            <?php require(OEGlobalsBag::getInstance()->get('srcdir') . '/js/xl/jquery-datetimepicker-2-5-4.js.php'); ?>
-        });
-    });
 </script>
 <body class="container-fluid">
     <div class="row">
@@ -97,14 +97,14 @@ if (!empty($_POST)) {
                                     <div class="col-md-4">
                                         <div class="form-group">
                                             <label for="form_startDateTime"><?php echo xlt("Start Date") ?>:</label>
-                                            <input type="date" class="form-control datepicker" id="form_startDateTime" name="form_startDateTime" value="<?php echo isset($_POST['form_startDateTime']) ? attr($_POST['form_startDateTime']) : '' ?>" />
+                                            <input type="date" class="form-control" id="form_startDateTime" name="form_startDateTime" value="<?php echo isset($_POST['form_startDateTime']) ? attr($_POST['form_startDateTime']) : '' ?>" />
                                         </div>
                                     </div>
 
                                     <div class="col-md-4">
                                         <div class="form-group">
                                             <label for="form_endDateTime"><?php echo xlt("End Date") ?>:</label>
-                                            <input type="date" class="form-control datepicker" id="form_endDateTime" name="form_endDateTime" value="<?php echo isset($_POST['form_endDateTime']) ? attr($_POST['form_endDateTime']) : '' ?>" />
+                                            <input type="date" class="form-control" id="form_endDateTime" name="form_endDateTime" value="<?php echo isset($_POST['form_endDateTime']) ? attr($_POST['form_endDateTime']) : '' ?>" />
                                         </div>
                                     </div>
                                 </div>
@@ -120,6 +120,7 @@ if (!empty($_POST)) {
                     <div class="row">
                         <div class="col">
                             <?php
+                            require '../templates/api_errors.php';
                             if (empty($datas)) {
                                 echo xlt("No results found");
                             } else {
@@ -146,14 +147,13 @@ if (!empty($_POST)) {
                                             <td scope="row"><?php echo text(date('Y-m-d H:i:s', strtotime((string) $data->createdDateTimeUtc))); ?></td>
                                             <td scope="row"><?php echo text($data->orderNumber); ?></td>
                                             <td scope="row"><?php echo text($data->status); ?></td>
-                                            <td scope="row"><?php echo text($data->hasAbnormalFlags); ?></td>
+                                            <td scope="row"><?php echo xlt(DisplayHelper::yesNo($data->hasAbnormalFlags ?? false)); ?></td>
                                             <td scope="row">
                                                 <button type="button" class="btn btn-primary" onclick="getResults(<?php echo attr_js($data->resultGuid); ?>)"><?php echo xlt('Retrieve Results'); ?></button>
 
-                                                <?php if (!$data->isPending) {
+                                                <?php if (empty($data->isPending)) {
                                                     ?>
-                                                    <button type="button" class="btn btn-primary" onclick="ackResults(<?php echo attr_js($data->resultGuid); ?>,'false')"><?php echo xlt('Accept Results'); ?></button>
-                                                    <button type="button" class="btn btn-primary" onclick="ackResults(<?php echo attr_js($data->resultGuid); ?>,'true')"><?php echo xlt('Reject Results'); ?></button>
+                                                    <button type="button" class="btn btn-danger" onclick="rejectResults(<?php echo attr_js($data->resultGuid); ?>)"><?php echo xlt('Reject Results'); ?></button>
                                                 <?php } ?>
                                             </td>
                                         </tr>

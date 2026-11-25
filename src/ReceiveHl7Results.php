@@ -41,6 +41,14 @@ class ReceiveHl7Results
         }
 
         foreach ($labResults as $result) {
+            if (is_object($result) && property_exists($result, 'isSuccess') && $result->isSuccess === false) {
+                // The API reports a failed DORN call as a row with isSuccess false and no result in it.
+                $rtv = new ReceiveResultsResponseModel();
+                $rtv->isSuccess = false;
+                $rtv->message = (string) ($result->responseMessage ?? '') ?: xl('The lab service reported an error.');
+                $responseModels[] = $rtv;
+                continue;
+            }
             $receiveResultsResponseModel = $this->receiveSingleResults($result, $rejectResult);
             $responseModels[] = $receiveResultsResponseModel; // Add each response model to the array
         }
@@ -69,7 +77,16 @@ class ReceiveHl7Results
                 AND lab_account_number = ?
                 LIMIT 1;";
         $record = sqlQuery($sql, [$result->labGuid, $result->accountNumber]);
-
+        if (empty($record)) {
+            // Nothing to file the results under. Leave them pending on DORN (no ACK) so they can be
+            // retrieved once the route exists here.
+            $returnValue->message = xl('No DORN route in OpenEMR matches these results') . ' ('
+                . xl('lab') . ' ' . (($result->labName ?? '') ?: ($result->labGuid ?? '')) . ', '
+                . xl('lab account') . ' ' . ($result->accountNumber ?? '') . '). '
+                . xl('Create the route in Lab Setup, then retrieve the results again. They are still pending at the lab.');
+            $returnValue->isSuccess = false;
+            return $returnValue;
+        }
 
         $ppid = (int)$record['ppid'];
         $send_account = $record['send_fac_id'];
@@ -137,8 +154,11 @@ class ReceiveHl7Results
         if ($tmp['mssgs']) {
             $returnValue->resultsParseMsg .=  print_r($tmp['mssgs'], true);
             //should we say there are errors here an nack it?
-            ConnectorApi::sendAck($returnValue->resultsGuid, true, [$tmp['mssgs']]);
-            $returnValue->message = "No Lab Match Account: $send_account\n";
+            // ErrorMessages is a list of strings, so send the messages themselves, not an array of them.
+            $parseErrors = array_values(array_map('strval', (array) $tmp['mssgs']));
+            ConnectorApi::sendAck($returnValue->resultsGuid, true, $parseErrors);
+            $returnValue->message = xl('The results could not be parsed, so they were not imported and were rejected back to the lab') . ': '
+                . implode('; ', $parseErrors);
             $returnValue->isSuccess = false;
             return $returnValue;
         } else {

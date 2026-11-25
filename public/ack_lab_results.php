@@ -26,8 +26,9 @@ if (!empty($_POST)) {
     CsrfHelper::checkCsrfInput(INPUT_POST, dieOnFail: true);
 }
 
-if (!AclMain::aclCheckCore('admin', 'users')) {
-    AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: Acknowledge Lab Results", xl("Acknowledge Lab Results"));
+// Same ACL as results.php, which opens this popup.
+if (!AclMain::aclCheckCore('patients', 'lab')) {
+    AccessDeniedHelper::denyWithTemplate("ACL check failed for patients/lab: Acknowledge Lab Results", xl("Acknowledge Lab Results"));
 }
 
 $resultsGuid = $_REQUEST['resultGuid'] ?? '';
@@ -38,7 +39,11 @@ if (empty($rejectResults)) {
 
 $rejectResults = $rejectResults == "true" ? true : false;
 $ackError = '';
-if ($resultsGuid) {
+if ($resultsGuid && !$rejectResults) {
+    // Accepting without importing takes the result off DORN's pending list for good. Results are
+    // accepted by importing them (get_lab_results.php), which ACKs once they are filed.
+    $ackError = xl('Results are accepted by importing them. Use Retrieve Results instead.');
+} elseif ($resultsGuid) {
     $ackResponse = ConnectorApi::sendAck($resultsGuid, $rejectResults, null);
     // getData/postData returns "" on a transport/HTTP failure; flag an error on a
     // non-object return or an explicit isSuccess === false so we don't tell the
@@ -65,13 +70,13 @@ if ($resultsGuid) {
         ?>
         <div class="alert alert-danger" role="alert"><?php echo text($ackError); ?></div>
         <?php
-    } elseif ($rejectResults == true) {
+    } elseif ($resultsGuid) {
         ?>
         <h3><?php echo xlt("Results Rejected"); ?></h3>
         <?php
     } else {
         ?>
-        <h3><?php echo xlt("Results Accepted"); ?></h3>
+        <div class="alert alert-warning" role="alert"><?php echo xlt("No result was given."); ?></div>
         <?php
     }
     ?>

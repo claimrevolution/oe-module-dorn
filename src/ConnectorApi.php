@@ -73,21 +73,31 @@ class ConnectorApi
     {
         $api_server = ConnectorApi::getServerInfo();
         $url = $api_server . "/api/Orders/v1/GetPendingResults";
-        $params = [];
-
-        if (!empty($labAccountNumber)) {
-            $params['labAccountNumber'] = $labAccountNumber;
-        }
-        if (!empty($startDateTime)) {
-            $params['startDateTime'] = $startDateTime;
-        }
-        if (!empty($endDateTime)) {
-            $params['endDateTime'] = $endDateTime;
-        }
-
-        $url = $url . '?' . http_build_query($params);
+        $url = $url . '?' . http_build_query(ConnectorApi::pendingResultsQuery($labAccountNumber, $startDateTime, $endDateTime));
         $returnData = ConnectorApi::getData($url);
         return $returnData;
+    }
+
+    /**
+     * Query string for Orders/v1/GetPendingResults. The API binds the dates as
+     * startDateTimeUtc / endDateTimeUtc (it snaps them to whole days itself), so
+     * the old startDateTime / endDateTime names were silently ignored.
+     *
+     * @return array<string, string>
+     */
+    public static function pendingResultsQuery($labAccountNumber, $startDateTime, $endDateTime): array
+    {
+        $params = [];
+        if (!empty($labAccountNumber)) {
+            $params['labAccountNumber'] = (string) $labAccountNumber;
+        }
+        if (!empty($startDateTime)) {
+            $params['startDateTimeUtc'] = (string) $startDateTime;
+        }
+        if (!empty($endDateTime)) {
+            $params['endDateTimeUtc'] = (string) $endDateTime;
+        }
+        return $params;
     }
 
     public static function getLabResults($resultsGuid)
