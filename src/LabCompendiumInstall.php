@@ -27,27 +27,72 @@ class LabCompendiumInstall
         flush();
     }
 
-    public static function install($labGuid)
+    /**
+     * The procedure_providers ids of this lab's local DORN routes.
+     *
+     * @return array<int, int>
+     */
+    public static function getProviderIds($labGuid): array
     {
+        $ppids = [];
+        $result = LabRouteSetup::getProcedureIdProviderByLabGuid($labGuid);
+        while ($record = sqlFetchArray($result)) {
+            if (!empty($record["ppid"])) {
+                $ppids[] = (int) $record["ppid"];
+            }
+        }
+        return $ppids;
+    }
+
+    /**
+     * Replaces the compendium (procedure_type / procedure_questions rows) of every local provider
+     * linked to this lab, in one transaction. Returns false, without stamping the install date on
+     * DORN, when there is no local route for the lab or anything fails.
+     */
+    public static function install($labGuid): bool
+    {
+        $ppids = self::getProviderIds($labGuid);
+        if (empty($ppids)) {
+            self::echoLi(xl('This lab has no route in OpenEMR yet. Create a route for it first, then install the compendium.'));
+            return false;
+        }
+
         $compendiumResponse = ConnectorApi::getCompendium($labGuid);
-        if (is_object($compendiumResponse) && !empty($compendiumResponse->isSuccess) && !empty($compendiumResponse->compendium)) {
-            $result = LabRouteSetup::getProcedureIdProviderByLabGuid($labGuid);
-            while ($record = sqlFetchArray($result)) {
-                $lab_id = $record["ppid"];
+        if (!(is_object($compendiumResponse) && !empty($compendiumResponse->isSuccess) && !empty($compendiumResponse->compendium))) {
+            $errMsg = (is_object($compendiumResponse) && !empty($compendiumResponse->responseMessage))
+                ? $compendiumResponse->responseMessage
+                : xl('Unknown error retrieving the compendium from the lab service.');
+            self::echoLi(xl('Error getting compendium') . ': ' . $errMsg);
+            return false;
+        }
+
+        // A SQL error in OpenEMR's helpers ends the request, and the open transaction is then rolled
+        // back with the connection, so the old compendium is never left half replaced.
+        sqlBeginTrans();
+        try {
+            foreach ($ppids as $lab_id) {
+                self::echoLi(xl('Removing the old compendium for procedure provider') . ' ' . $lab_id);
                 LabCompendiumInstall::uninstall($lab_id);
                 $parentId = LabCompendiumInstall::loadGroupRecord($compendiumResponse->compendium, $lab_id);
                 foreach ($compendiumResponse->compendium->orderableItems as $item) {
                     LabCompendiumInstall::loadOrderableItem($item, $parentId, $lab_id);
                 }
             }
-            ConnectorApi::setCompendiumLastUpdate($labGuid);
-            self::echoLi(xl('Compendium has been updated for lab') . ': ' . ($compendiumResponse->compendium->labName ?? ''));
-        } else {
-            $errMsg = (is_object($compendiumResponse) && !empty($compendiumResponse->responseMessage))
-                ? $compendiumResponse->responseMessage
-                : xl('Unknown error retrieving the compendium from the lab service.');
-            self::echoLi(xl('Error getting compendium') . ': ' . $errMsg);
+            sqlCommitTrans();
+        } catch (\Throwable $e) {
+            sqlRollbackTrans();
+            error_log('DORN compendium install failed for lab ' . $labGuid . ': ' . $e->getMessage());
+            self::echoLi(xl('The compendium could not be installed; nothing was changed') . ': ' . $e->getMessage());
+            return false;
         }
+
+        $stamp = ConnectorApi::setCompendiumLastUpdate($labGuid);
+        self::echoLi(xl('Compendium has been updated for lab') . ': ' . ($compendiumResponse->compendium->labName ?? ''));
+        if (!(is_object($stamp) && !empty($stamp->isSuccess))) {
+            // The tests are installed; only the install date shown in Lab Setup is stale.
+            self::echoLi(xl('The install date could not be recorded with the lab service.'));
+        }
+        return true;
     }
 
     public static function loadGroupRecord($compendium, $lab_id)
@@ -208,6 +253,10 @@ class LabCompendiumInstall
         };
     }
 
+    /**
+     * Clears one procedure provider's compendium. Takes a procedure_providers id (ppid), not a lab
+     * guid; install() calls it for each of the lab's providers.
+     */
     public static function uninstall($lab_id)
     {
         sqlStatement("DELETE FROM procedure_type WHERE lab_id = ? AND (procedure_type = 'det' OR procedure_type = 'res') ", [$lab_id]);
