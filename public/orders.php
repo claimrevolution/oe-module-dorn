@@ -27,8 +27,8 @@ require_once __DIR__ . "/../../../../globals.php";
 use OpenEMR\Common\Acl\AccessDeniedHelper;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
-use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Modules\Dorn\ConnectorApi;
+use OpenEMR\Modules\Dorn\DisplayHelper;
 
 //this is needed along with setupHeader() to get the pop up to appear
 
@@ -41,32 +41,27 @@ $primaryInfos = ConnectorApi::getPrimaryInfos('');
 if (!is_iterable($primaryInfos)) {
     $primaryInfos = [];
 }
+$datas = [];
+$apiErrors = [];
+$apiUnreachable = false;
 if (!empty($_POST)) {
     if (isset($_POST['SubmitButton'])) {
         //check if form was submitted
-        $datas = ConnectorApi::searchOrderStatus($_POST['form_orderNumber'], $_POST['form_primaryId'], $_POST['form_startDateTime'], $_POST['form_endDateTime']);
-        if ($datas == null) {
-            $datas = [];
-        }
+        // A blank primary ("All primaries") makes the API search every primary, or the order's own.
+        $response = ConnectorApi::searchOrderStatus($_POST['form_orderNumber'] ?? '', $_POST['form_primaryId'] ?? '', $_POST['form_startDateTime'] ?? '', $_POST['form_endDateTime'] ?? '');
+        $apiUnreachable = $response === '';
+        $split = DisplayHelper::splitErrorRows($response);
+        $datas = $split['rows'];
+        $apiErrors = $split['errors'];
     }
 }
 ?>
 <!DOCTYPE html>
 <html lang="">
 <head>
-    <?php Header::setupHeader(['datetime-picker']); ?>
+    <?php Header::setupHeader(); ?>
     <title> <?php echo text($pageTitle); ?>  </title>
 </head>
-<script>
-    $(function () {
-        $('.datepicker').datetimepicker({
-            <?php $datetimepicker_timepicker = false; ?>
-            <?php $datetimepicker_showseconds = false; ?>
-            <?php $datetimepicker_formatInput = false; ?>
-            <?php require(OEGlobalsBag::getInstance()->get('srcdir') . '/js/xl/jquery-datetimepicker-2-5-4.js.php'); ?>
-        });
-    });
-</script>
 <body class="container-fluid">
     <div class="row">
         <div class="col">
@@ -79,21 +74,25 @@ if (!empty($_POST)) {
         <div class="col">
             <div class="card">
                 <div class="card-body">
-                    <h5 class="card-title"><?php echo xlt("DORN - Lab Pending or Queued Orders"); ?></h5>
+                    <h5 class="card-title"><?php echo xlt("DORN - Lab Order Status"); ?></h5>
                     <div class="row">
                         <div class="col">
                             <form method="post" action="orders.php">
                                 <div class="row">
                                     <div class="col-md-4">
-                                        <select name="form_primaryId">
-                                            <?php foreach ($primaryInfos as $primaryInfo) {
-                                                $selected = ($primaryInfo->primaryId ?? null) == ($_POST['form_primaryId'] ?? null) ? "selected" : "";
-                                                ?>
-                                                <option value='<?php echo attr($primaryInfo->primaryId); ?>' <?php echo $selected; ?>>
-                                                    <?php echo text($primaryInfo->primaryName); ?>
-                                                </option>
-                                            <?php } ?>
-                                        </select>
+                                        <div class="form-group">
+                                            <label for="form_primaryId"><?php echo xlt("Primary") ?>:</label>
+                                            <select id="form_primaryId" name="form_primaryId" class="form-control">
+                                                <option value=""><?php echo xlt("All primaries"); ?></option>
+                                                <?php foreach ($primaryInfos as $primaryInfo) {
+                                                    $selected = ($_POST['form_primaryId'] ?? '') !== '' && ($primaryInfo->primaryId ?? '') == $_POST['form_primaryId'] ? "selected" : "";
+                                                    ?>
+                                                    <option value='<?php echo attr($primaryInfo->primaryId); ?>' <?php echo $selected; ?>>
+                                                        <?php echo text($primaryInfo->primaryName); ?>
+                                                    </option>
+                                                <?php } ?>
+                                            </select>
+                                        </div>
                                     </div>
                                 </div>
                                 <div class="row">
@@ -106,13 +105,13 @@ if (!empty($_POST)) {
                                     <div class="col-md-4">
                                         <div class="form-group">
                                             <label for="form_startDateTime"><?php echo xlt("Start Date") ?>:</label>
-                                            <input type="date" class="form-control datepicker" id="form_startDateTime" name="form_startDateTime" value="<?php echo isset($_POST['form_startDateTime']) ? attr($_POST['form_startDateTime']) : '' ?>" />
+                                            <input type="date" class="form-control" id="form_startDateTime" name="form_startDateTime" value="<?php echo isset($_POST['form_startDateTime']) ? attr($_POST['form_startDateTime']) : '' ?>" />
                                         </div>
                                     </div>
                                     <div class="col-md-4">
                                         <div class="form-group">
                                             <label for="form_endDateTime"><?php echo xlt("End Date") ?>:</label>
-                                            <input type="date" class="form-control datepicker" id="form_endDateTime" name="form_endDateTime" value="<?php echo isset($_POST['form_endDateTime']) ? attr($_POST['form_endDateTime']) : '' ?>" />
+                                            <input type="date" class="form-control" id="form_endDateTime" name="form_endDateTime" value="<?php echo isset($_POST['form_endDateTime']) ? attr($_POST['form_endDateTime']) : '' ?>" />
                                         </div>
                                     </div>
                                 </div>
@@ -128,6 +127,7 @@ if (!empty($_POST)) {
                     <div class="row">
                         <div class="col">
                             <?php
+                            require '../templates/api_errors.php';
                             if (empty($datas)) {
                                 echo xlt("No results found");
                             } else {
@@ -148,10 +148,10 @@ if (!empty($_POST)) {
                                         ?>
                                         <tr>
                                             <td scope="row"><?php echo text($data->labName); ?></td>
-                                            <td scope="row"><?php echo text(date('Y-m-d H:i:s', strtotime((string) $data->createdDateTimeUtc))); ?></td>
+                                            <td scope="row"><?php echo !empty($data->createdDateTimeUtc) ? text(date('Y-m-d H:i:s', strtotime((string) $data->createdDateTimeUtc))) : ''; ?></td>
                                             <td scope="row"><?php echo text($data->orderNumber); ?></td>
                                             <td scope="row"><?php echo text($data->orderStatusLong); ?></td>
-                                            <td scope="row"><?php echo text($data->isPending); ?></td>
+                                            <td scope="row"><?php echo xlt(DisplayHelper::yesNo($data->isPending ?? false)); ?></td>
                                         </tr>
                                         <?php
                                     }//end foreach

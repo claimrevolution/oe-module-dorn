@@ -144,7 +144,7 @@ if (!empty($_POST)) {
                                         <tr>
                                             <td scope="row"><?php echo text($data->labName); ?></td>
                                             <td scope="row"><?php echo text($data->accountNumber); ?></td>
-                                            <td scope="row"><?php echo text(date('Y-m-d H:i:s', strtotime((string) $data->createdDateTimeUtc))); ?></td>
+                                            <td scope="row"><?php echo !empty($data->createdDateTimeUtc) ? text(date('Y-m-d H:i:s', strtotime((string) $data->createdDateTimeUtc))) : ''; ?></td>
                                             <td scope="row"><?php echo text($data->orderNumber); ?></td>
                                             <td scope="row"><?php echo text($data->status); ?></td>
                                             <td scope="row"><?php echo xlt(DisplayHelper::yesNo($data->hasAbnormalFlags ?? false)); ?></td>

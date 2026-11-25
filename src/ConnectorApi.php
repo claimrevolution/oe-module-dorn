@@ -21,29 +21,42 @@ use OpenEMR\Modules\Dorn\models\LabOrderViewModel;
 
 class ConnectorApi
 {
+    /** Seconds to wait for the connection to the DORN API. */
+    public const CONNECT_TIMEOUT_SECONDS = 10;
+    /** Seconds to wait for a whole call. DORN itself gives up after 60s, so this leaves room for the proxy. */
+    public const TOTAL_TIMEOUT_SECONDS = 90;
+
     public static function searchOrderStatus($originalOrderNumber, $primaryId, $startDateTime, $endDateTime)
     {
         $api_server = ConnectorApi::getServerInfo();
         $url = $api_server . "/api/Orders/v1/SearchOrderStatus";
-        $params = [];
-        // Initialize an empty params array
-
-        if (!empty($originalOrderNumber)) {
-            $params['originalOrderNumber'] = $originalOrderNumber;
-        }
-        if (!empty($primaryId)) {
-            $params['primaryId'] = $primaryId;
-        }
-        if (!empty($startDateTime)) {
-            $params['startDateTime'] = $startDateTime;
-        }
-        if (!empty($endDateTime)) {
-            $params['endDateTime'] = $endDateTime;
-        }
-
-        $url = $url . '?' . http_build_query($params);
+        $url = $url . '?' . http_build_query(ConnectorApi::orderStatusQuery($originalOrderNumber, $primaryId, $startDateTime, $endDateTime));
         $returnData = ConnectorApi::getData($url);
         return $returnData;
+    }
+
+    /**
+     * Query string for Orders/v1/SearchOrderStatus. A blank primaryId is left out, which the API
+     * reads as "all of this account's primaries" (or the order's primary when an order number is given).
+     *
+     * @return array<string, string>
+     */
+    public static function orderStatusQuery($originalOrderNumber, $primaryId, $startDateTime, $endDateTime): array
+    {
+        $params = [];
+        if (!empty($originalOrderNumber)) {
+            $params['originalOrderNumber'] = (string) $originalOrderNumber;
+        }
+        if (!empty($primaryId)) {
+            $params['primaryId'] = (string) $primaryId;
+        }
+        if (!empty($startDateTime)) {
+            $params['startDateTime'] = (string) $startDateTime;
+        }
+        if (!empty($endDateTime)) {
+            $params['endDateTime'] = (string) $endDateTime;
+        }
+        return $params;
     }
 
     public static function sendAck($resultsGuid, $isRejected, $msgs)
@@ -103,7 +116,7 @@ class ConnectorApi
     public static function getLabResults($resultsGuid)
     {
         $api_server = ConnectorApi::getServerInfo();
-        $url = $api_server . "/api/Orders/v1/GetResults/" . $resultsGuid;
+        $url = $api_server . "/api/Orders/v1/GetResults/" . ConnectorApi::pathSegment($resultsGuid);
         $returnData = ConnectorApi::getData($url);
         return $returnData;
     }
@@ -126,7 +139,7 @@ class ConnectorApi
     public static function getCompendium($labGuid)
     {
         $api_server = ConnectorApi::getServerInfo();
-        $url = $api_server . "/api/Labs/v1/" . $labGuid . "/Compendium";
+        $url = $api_server . "/api/Labs/v1/" . ConnectorApi::pathSegment($labGuid) . "/Compendium";
         $returnData = ConnectorApi::getData($url);
         return $returnData;
     }
@@ -159,7 +172,7 @@ class ConnectorApi
     public static function getLab($labGuid)
     {
         $api_server = ConnectorApi::getServerInfo();
-        $url = $api_server . "/api/Labs/v1/" . $labGuid;
+        $url = $api_server . "/api/Labs/v1/" . ConnectorApi::pathSegment($labGuid);
         $returnData = ConnectorApi::getData($url);
         return $returnData;
     }
@@ -287,6 +300,19 @@ class ConnectorApi
         return is_array($data) ? $data : false;
     }
 
+    /** One URL path segment, encoded so a stray "/", "?" or "#" can't change which endpoint is called. */
+    public static function pathSegment($value): string
+    {
+        return rawurlencode((string) $value);
+    }
+
+    /** Connect and total timeouts for a DORN API call, so a hung call can't hang the page. */
+    private static function setTimeouts($ch): void
+    {
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT_SECONDS);
+        curl_setopt($ch, CURLOPT_TIMEOUT, self::TOTAL_TIMEOUT_SECONDS);
+    }
+
     public static function getData($url)
     {
         $headers = ConnectorApi::buildHeader();
@@ -294,6 +320,7 @@ class ConnectorApi
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        ConnectorApi::setTimeouts($ch);
         $result = curl_exec($ch);
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = ($result === false) ? curl_error($ch) : '';
@@ -319,6 +346,7 @@ class ConnectorApi
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'PUT'); // Use PUT method
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        ConnectorApi::setTimeouts($ch);
         $result = curl_exec($ch);
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = ($result === false) ? curl_error($ch) : '';
@@ -347,6 +375,7 @@ class ConnectorApi
         curl_setopt($ch, CURLOPT_POST, 1);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        ConnectorApi::setTimeouts($ch);
         $result = curl_exec($ch);
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = ($result === false) ? curl_error($ch) : '';
@@ -411,6 +440,7 @@ class ConnectorApi
         curl_setopt($ch, CURLOPT_URL, ConnectorApi::getServerInfo() . "/api/Customer/v1/GetAccountNumber");
         curl_setopt($ch, CURLOPT_HTTPHEADER, ConnectorApi::buildHeader());
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        ConnectorApi::setTimeouts($ch);
         $result = curl_exec($ch);
         $httpcode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
@@ -445,6 +475,7 @@ class ConnectorApi
         curl_setopt($ch, CURLOPT_POST, 1);
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($form));
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['content-type: application/x-www-form-urlencoded']);
+        ConnectorApi::setTimeouts($ch);
         $result = curl_exec($ch);
         $httpcode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = ($result === false) ? curl_error($ch) : '';
