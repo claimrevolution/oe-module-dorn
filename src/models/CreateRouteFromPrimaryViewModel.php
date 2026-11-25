@@ -27,7 +27,12 @@ class CreateRouteFromPrimaryViewModel
     {
     }
 
-    public static function loadByPost($postData)
+    /**
+     * @param array<string, mixed> $postData the Create Route form
+     * @param int|null $now when the EULA is accepted (Unix time); the save time when null. The
+     *                      acceptance time is always set here, never taken from the form.
+     */
+    public static function loadByPost($postData, ?int $now = null)
     {
         $model = new CreateRouteFromPrimaryViewModel();
         $model->npi = $postData["form_primaries"] ?? "";
@@ -36,8 +41,10 @@ class CreateRouteFromPrimaryViewModel
         $model->clientSiteId = $postData["form_clientSiteId"] ?? "";
         $model->eulaVersion = $postData["form_eulaVersion"] ?? "";
         $model->eulaAccepterFullName = $postData["form_eulaAccepterFullName"] ?? "";
-        $model->eulaAcceptanceDateTimeUtc = $postData["form_eulaAcceptanceDateTimeUtc"] ?? "";
         $model->eulaAcceptance = isset($postData["form_eulaAcceptance"]) && (bool)$postData["form_eulaAcceptance"];
+        $model->eulaAcceptanceDateTimeUtc = $model->eulaAcceptance
+            ? gmdate('Y-m-d\TH:i:s\Z', $now ?? time())
+            : "";
 
         return $model;
     }

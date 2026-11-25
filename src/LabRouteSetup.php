@@ -72,8 +72,17 @@ class LabRouteSetup
         $active = 1;
         $type = null;
 
-        $ppid = LabRouteSetup::findProcedureProvider($npi, $active, $notes);
+        // Orders pick the lab account through the provider (procedure_order.lab_id -> ppid ->
+        // send_fac_id / mod_dorn_routes.lab_account_number), so each account needs its own
+        // procedure_providers row. Reusing the NPI+lab row would send the new account's orders
+        // under the old account number.
+        $ppid = LabRouteSetup::findProcedureProvider($npi, $active, $notes, $send_fac_id);
         if ($ppid == null) {
+            if (LabRouteSetup::findProcedureProvider($npi, $active, $notes) != null) {
+                // Another account already has a row for this NPI and lab: name this one so the two
+                // can be told apart in the order form's lab list.
+                $labName = $labName . ' (' . $send_fac_id . ')';
+            }
             $sql_pp_insert = "INSERT INTO procedure_providers (name, npi, send_app_id, send_fac_id, recv_app_id
             ,recv_fac_id, DorP, direction, protocol, remote_host,orders_path,results_path,notes
             ,lab_director, active,type)
@@ -88,7 +97,7 @@ class LabRouteSetup
             $result = sqlStatement($sql_pp_insert, $sql_pp_insert_sqlarr);
 
             if (sqlNumRows($result) <= 0) {
-                $ppid = LabRouteSetup::findProcedureProvider($npi, $active, $notes);
+                $ppid = LabRouteSetup::findProcedureProvider($npi, $active, $notes, $send_fac_id);
             }
         }
         return $ppid;
@@ -113,12 +122,21 @@ class LabRouteSetup
         $record = sqlQuery($sql, [$labGuid, $routeGuid]);
         return $record;
     }
-    public static function findProcedureProvider($npi, $active, $notes)
+    /**
+     * The active DORN provider row for this NPI and lab (matched through the notes), and for this
+     * lab account when $sendFacId is given.
+     */
+    public static function findProcedureProvider($npi, $active, $notes, $sendFacId = null)
     {
         $sql_pp_search = "SELECT ppid FROM procedure_providers
-        WHERE npi = ? AND active = ? AND notes LIKE CONCAT('%', ?, '%') LIMIT 1";
-        $record = sqlQuery($sql_pp_search, [$npi, $active, $notes]);
-        return $record['ppid'];
+        WHERE npi = ? AND active = ? AND notes LIKE CONCAT('%', ?, '%')";
+        $binds = [$npi, $active, $notes];
+        if ($sendFacId !== null) {
+            $sql_pp_search .= " AND send_fac_id = ?";
+            $binds[] = $sendFacId;
+        }
+        $record = sqlQuery($sql_pp_search . " ORDER BY ppid LIMIT 1", $binds);
+        return $record['ppid'] ?? null;
     }
     /**
      * After DORN has deleted a route: remove its mod_dorn_routes row(s) and deactivate the

@@ -63,6 +63,28 @@ class DisplayHelper
     }
 
     /**
+     * The labs whose labTypeName contains $labType (case-insensitive); all of them when it is blank.
+     * Labs/v1/SearchLabs has no lab type parameter, so Lab Setup filters the results here.
+     *
+     * @return array<int, mixed>
+     */
+    public static function filterByLabType($labs, $labType): array
+    {
+        if (!is_iterable($labs)) {
+            return [];
+        }
+        $labs = is_array($labs) ? array_values($labs) : iterator_to_array($labs, false);
+        $labType = trim((string) $labType);
+        if ($labType === '') {
+            return $labs;
+        }
+        return array_values(array_filter(
+            $labs,
+            fn($lab) => is_object($lab) && stripos((string) ($lab->labTypeName ?? ''), $labType) !== false
+        ));
+    }
+
+    /**
      * "City, ST 12345", leaving out whatever part is blank.
      */
     public static function formatCityStateZip($city, $state, $zip): string

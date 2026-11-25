@@ -70,4 +70,15 @@ final class DisplayHelperTest extends TestCase
     {
         self::assertSame($expected, DisplayHelper::formatCityStateZip($city, $state, $zip));
     }
+
+    public function testLabTypeFilterMatchesPartOfTheTypeIgnoringCase(): void
+    {
+        $quest = (object) ['name' => 'Quest', 'labTypeName' => 'Reference Lab'];
+        $local = (object) ['name' => 'Local', 'labTypeName' => 'Hospital'];
+        $untyped = (object) ['name' => 'Other'];
+
+        self::assertSame([$quest], DisplayHelper::filterByLabType([$quest, $local, $untyped], ' reference '));
+        self::assertSame([$quest, $local, $untyped], DisplayHelper::filterByLabType([$quest, $local, $untyped], ''));
+        self::assertSame([], DisplayHelper::filterByLabType('', 'Hospital'));
+    }
 }

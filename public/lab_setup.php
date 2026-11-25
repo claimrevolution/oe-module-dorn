@@ -19,6 +19,7 @@ use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\ConnectorApi;
+use OpenEMR\Modules\Dorn\DisplayHelper;
 
 //this is needed along with setupHeader() to get the pop up to appear
 
@@ -28,13 +29,17 @@ if (!AclMain::aclCheckCore('admin', 'users')) {
 }
 
 $datas = [];
+$apiErrors = [];
+$apiUnreachable = false;
 if (!empty($_POST)) {
     if (isset($_POST['SubmitButton'])) {
         //check if form was submitted
-        $datas = ConnectorApi::searchLabs($_POST['form_labName'], $_POST['form_phone'], $_POST['form_fax'], $_POST['form_city'], $_POST['form_state'], $_POST['form_zip'], $_POST['form_active'], $_POST['form_connected']);
-        if ($datas == null) {
-            $datas = [];
-        }
+        $response = ConnectorApi::searchLabs($_POST['form_labName'] ?? '', $_POST['form_phone'] ?? '', $_POST['form_fax'] ?? '', $_POST['form_city'] ?? '', $_POST['form_state'] ?? '', $_POST['form_zip'] ?? '', $_POST['form_active'] ?? '', $_POST['form_connected'] ?? '');
+        $apiUnreachable = $response === '';
+        $split = DisplayHelper::splitErrorRows($response);
+        $apiErrors = $split['errors'];
+        // SearchLabs has no lab type parameter, so the Lab Type filter is applied to its results here.
+        $datas = DisplayHelper::filterByLabType($split['rows'], $_POST['form_labType'] ?? '');
     }
 }
 
@@ -53,7 +58,6 @@ if (!empty($_POST)) {
             const gotIt = xl("I agree to these terms.");
             const title = persist + ' ' + xl("Terms of Use");
             const dismiss = xl("I Decline. If you decline, you will not be able to use this feature.");
-            const hiddenAttr = persist ? '' : 'hidden';
             const oSize = (size === 'lg') ? 'left:15%;width:70%;max-height:70vh;' : 'left:25%;width:50%;';
             const style = `position:fixed;top:1%;${oSize}bottom:0;z-index:9999;`;
 
@@ -66,13 +70,27 @@ if (!empty($_POST)) {
                     <div class="p-2 bg-light text-dark" style="max-height:70vh; overflow-y:auto;" id="eula"></div>
                     <div class="text-center">
                         <button type="button" id="alertDismissButton" class="btn btn-outline-danger mt-2" data-dismiss="alert">${dismiss}</button>
-                        <button type="button" class="btn btn-outline-success mt-2 ${hiddenAttr}" id="acceptButton" data-dismiss="alert">${gotIt}&nbsp;<i class="fa fa-thumbs-up"></i></button>
+                        <button type="button" class="btn btn-outline-success mt-2 d-none" id="acceptButton" data-dismiss="alert">${gotIt}&nbsp;<i class="fa fa-thumbs-up"></i></button>
                 </div>
                 </div>`;
             // Append the HTML to the notice div
             $('#notice').append(mHtml);
             let where = "./lab-eulas/" + labToken + "_eula.php";
-            $("#eula").load(where, {}, function () {
+            // Offer "I agree" only once the agreement text is on screen. A lab without an EULA file
+            // here gets a message instead of an empty box to agree to.
+            $("#eula").load(where, {}, function (responseText, status) {
+                if (status === 'error' || !String(responseText || '').trim()) {
+                    $('#eula').empty().append(
+                        $('<p class="text-danger mb-1"></p>').text(<?php echo xlj("The agreement text for this lab is not available in OpenEMR, so the route cannot be created here yet."); ?>),
+                        $('<p class="mb-0"></p>').text(<?php echo xlj("Contact ClaimRev support to get the lab's agreement:"); ?> + ' ').append(
+                            $('<a href="mailto:support@claimrev.com">support@claimrev.com</a>')
+                        )
+                    );
+                    return;
+                }
+                if (persist) {
+                    $('#acceptButton').removeClass('d-none');
+                }
             });
 
             const cleanUp = () => {
@@ -94,7 +112,8 @@ if (!empty($_POST)) {
                 cleanUp();
                 if (persist) {
                     try {
-                        await persistUserOption(labToken, value);
+                        // persistUserOption(option, value): the option is the setting name.
+                        await persistUserOption(value, labToken);
                     } catch (e) {
                         console.warn("Persist failed:", e);
                     }
@@ -129,6 +148,8 @@ if (!empty($_POST)) {
                             allowResize: true,
                             allowDrag: false,
                     });
+                } else if (result === 'timeout') {
+                    alert(<?php echo xlj("The agreement closed because it was open too long without an answer. Click Create Route to open it again."); ?>);
                 }
             }).catch(error => {
                 console.log("Error in EULA dialog:", error);
@@ -143,7 +164,7 @@ if (!empty($_POST)) {
     }
 
     function installCompendiumClick(labGuid) {
-        let addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Edit Mode"); ?>;
+        let addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Install Compendium"); ?>;
         let scriptTitle = 'compendium_install.php?labGuid=' + encodeURIComponent(labGuid) + '&csrf_token_form=' + <?php echo js_url(CsrfHelper::collectCsrfToken()); ?>;
         dlgopen(scriptTitle, '_blank', 500, 650, false, addTitle);
     }
@@ -247,6 +268,7 @@ if (!empty($_POST)) {
                     <div class="row">
                         <div class="col">
                             <legend><?php echo xlt("Search Results"); ?></legend>
+                            <?php require '../templates/api_errors.php'; ?>
                             <div class="col table-responsive">
                                 <table class="table table-sm table-striped">
                                     <thead>
@@ -280,7 +302,7 @@ if (!empty($_POST)) {
                                         <td scope="row"><?php echo text(substr((string) $data->lastCompendiumUpdateDate, 0, 10)); ?></td>
                                         <td scope="row"><?php echo text($data->compendiumDownloadDateTime); ?></td>
                                         <td scope="row"><?php echo text($data->numberOfActiveRoutes); ?></td>
-                                        <td scope="row"><?php echo text($data->isEulaRequired ? 'Yes' : ''); ?></td>
+                                        <td scope="row"><?php echo xlt(DisplayHelper::yesNo($data->isEulaRequired ?? false)); ?></td>
                                         <td scope="row">
                                             <div class="btn-group">
                                                 <button type="button" class="btn btn-primary" onclick="createRouteClickEdit(
