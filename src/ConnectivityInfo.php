@@ -32,6 +32,18 @@ class ConnectivityInfo
     public bool $hasToken = false;
     public string $tokenError = '';
     public string $accountNumber = '';
+    /** One of the ACCOUNT_* states: what the API said about the signed-in service user. */
+    public string $accountState = '';
+    public int $accountHttpStatus = 0;
+
+    public const ACCOUNT_LINKED = 'linked';
+    /** 403: signed in, but the service user isn't linked to a Dorn customer. */
+    public const ACCOUNT_NOT_LINKED = 'not-linked';
+    /** 401: the API refused the token (e.g. a staging key against production). */
+    public const ACCOUNT_REFUSED = 'refused';
+    /** The API couldn't be reached. */
+    public const ACCOUNT_UNREACHABLE = 'unreachable';
+    public const ACCOUNT_ERROR = 'error';
 
     public function __construct()
     {
@@ -52,12 +64,32 @@ class ConnectivityInfo
             $token = ConnectorApi::getAccessToken();
             $this->hasToken = $token !== '';
             if ($this->hasToken) {
-                $this->accountNumber = ConnectorApi::getAccountNumber();
+                $result = ConnectorApi::getAccountNumberResult();
+                $this->accountHttpStatus = $result['status'];
+                $this->accountState = self::accountState($result['status'], $result['account']);
+                if ($this->accountState === self::ACCOUNT_LINKED) {
+                    $this->accountNumber = $result['account'];
+                } else {
+                    // A token the API won't accept for this module isn't a working connection.
+                    $this->hasToken = false;
+                }
             }
         } catch (DornAuthenticationException $e) {
             $this->tokenError = $e->getMessage();
         } catch (\Throwable) {
             // Leave hasToken/accountNumber at their defaults on any other failure.
         }
+    }
+
+    /** What GetAccountNumber's HTTP status (0 when unreachable) and body say about the account. */
+    public static function accountState(int $status, string $account): string
+    {
+        return match (true) {
+            $status === 200 && $account !== '' => self::ACCOUNT_LINKED,
+            $status === 403 => self::ACCOUNT_NOT_LINKED,
+            $status === 401 => self::ACCOUNT_REFUSED,
+            $status === 0 => self::ACCOUNT_UNREACHABLE,
+            default => self::ACCOUNT_ERROR,
+        };
     }
 }

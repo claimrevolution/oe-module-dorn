@@ -19,6 +19,7 @@ use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\ConnectorApi;
+use OpenEMR\Modules\Dorn\DisplayHelper;
 
 //this is needed along with setupHeader() to get the pop up to appear
 
@@ -28,12 +29,16 @@ if (!AclMain::aclCheckCore('admin', 'users')) {
     AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: DORN Primary Config", xl("DORN Primary Config"));
 }
 
+$datas = [];
+$apiErrors = [];
+$apiUnreachable = false;
 if (!empty($_POST)) {
     if (isset($_POST['SubmitButton'])) { //check if form was submitted
-        $datas = ConnectorApi::getPrimaryInfos($_POST['npi']);
-        if ($datas == null) {
-            $datas = [];
-        }
+        $response = ConnectorApi::getPrimaryInfos($_POST['npi'] ?? '');
+        $apiUnreachable = $response === '';
+        $split = DisplayHelper::splitErrorRows($response);
+        $datas = $split['rows'];
+        $apiErrors = $split['errors'];
     }
 }
 
@@ -48,7 +53,7 @@ if (!empty($_POST)) {
     // Process click to pop up the add window.
     function doedclick_edit(npi) {
         top.restoreSession();
-        var addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Edit Mode"); ?>;
+        var addTitle = '<i class="fa fa-edit" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Edit Primary"); ?>;
         let scriptTitle = 'primary_config_edit.php?npi=' + encodeURIComponent(npi) + '&csrf_token_form=' + <?php echo js_url(CsrfHelper::collectCsrfToken()); ?>;
         dlgopen(scriptTitle, '_blank', 600, 750, false, addTitle, {
             buttons: [
@@ -57,9 +62,10 @@ if (!empty($_POST)) {
         });
     }
 
+    // Opens the form empty ("new" mode): no npi in the URL.
     function doedclick_add() {
         top.restoreSession();
-        var addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Edit Mode"); ?>;
+        var addTitle = '<i class="fa fa-plus" style="width:20px;" aria-hidden="true"></i> ' + <?php echo xlj("Add Primary"); ?>;
         let scriptTitle = 'primary_config_edit.php?csrf_token_form=' + <?php echo js_url(CsrfHelper::collectCsrfToken()); ?>;
         dlgopen(scriptTitle, '_blank', 600, 750, false, addTitle, {
             buttons: [
@@ -109,7 +115,7 @@ if (!empty($_POST)) {
                                             <button type="submit" name="SubmitButton" class="btn btn-primary mb-2"><?php echo xlt("Submit") ?></button>
                                         </div>
                                         <div class="col-md-3">
-                                            <button type="button" class="btn btn-primary btn-add mb-2" onclick="doedclick_edit()"><?php echo xlt('Add New'); ?></button>
+                                            <button type="button" class="btn btn-primary btn-add mb-2" onclick="doedclick_add()"><?php echo xlt('Add New'); ?></button>
                                         </div>
                                     </div>
                                 </div>
@@ -119,6 +125,7 @@ if (!empty($_POST)) {
                     <div class="row">
                         <div class="col">
                             <?php
+                            require '../templates/api_errors.php';
                             if (empty($datas)) {
                                 echo xlt("No results found");
                             } else { ?>
@@ -155,7 +162,7 @@ if (!empty($_POST)) {
                                                 </div>
                                                 <div class="row">
                                                     <div class="col">
-                                                        <?php echo text($data->primaryCity); ?><?php echo text($data->primaryState); ?><?php echo text($data->primaryZipCode); ?>
+                                                        <?php echo text(DisplayHelper::formatCityStateZip($data->primaryCity ?? '', $data->primaryState ?? '', $data->primaryZipCode ?? '')); ?>
                                                     </div>
                                                 </div>
                                             </td>

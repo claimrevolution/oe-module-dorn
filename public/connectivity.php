@@ -56,6 +56,15 @@ $installedVersion = Bootstrap::MODULE_VERSION;
                         <li><?php echo xlt("API Server"); ?>: <?php echo text($connectivityInfo->api_server); ?></li>
                         <li><?php echo xlt("Account Number"); ?>: <?php echo text($connectivityInfo->accountNumber); ?></li>
                         <li><?php echo xlt("Token"); ?>: <?php echo $connectivityInfo->hasToken ? xlt("Yes") : xlt("No"); ?></li>
+                        <?php if ($connectivityInfo->accountState === ConnectivityInfo::ACCOUNT_NOT_LINKED) { ?>
+                            <li class="text-danger"><?php echo xlt("Signed in, but this service user is not linked to a DORN account. Ask ClaimRev to link it."); ?></li>
+                        <?php } elseif ($connectivityInfo->accountState === ConnectivityInfo::ACCOUNT_REFUSED) { ?>
+                            <li class="text-danger"><?php echo xlt("The DORN API refused the sign-in. Check that the key and the environment match (a staging key will not work in production)."); ?></li>
+                        <?php } elseif ($connectivityInfo->accountState === ConnectivityInfo::ACCOUNT_UNREACHABLE) { ?>
+                            <li class="text-danger"><?php echo xlt("Signed in, but the DORN API could not be reached."); ?></li>
+                        <?php } elseif ($connectivityInfo->accountState === ConnectivityInfo::ACCOUNT_ERROR) { ?>
+                            <li class="text-danger"><?php echo xlt("The DORN API could not return the account."); ?> <?php echo xlt("HTTP status"); ?> <?php echo text((string) $connectivityInfo->accountHttpStatus); ?></li>
+                        <?php } ?>
                         <?php if ($connectivityInfo->tokenError !== '') { ?>
                             <li class="text-danger"><?php echo xlt("Sign-in error"); ?>: <?php echo text($connectivityInfo->tokenError); ?></li>
                         <?php } ?>

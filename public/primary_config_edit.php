@@ -23,7 +23,7 @@ use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\models\CustomerPrimaryInfoView;
 
 if (!empty($_REQUEST)) {
-    if (!CsrfHelper::verifyCsrfToken($_REQUEST["csrf_token_form"])) {
+    if (!CsrfHelper::verifyCsrfToken($_REQUEST["csrf_token_form"] ?? '')) {
         CsrfUtils::csrfNotVerified();
     }
 }
@@ -38,7 +38,7 @@ if (!empty($_POST)) {
     if (isset($_POST['SubmitButton'])) { //check if form was submitted
         $saveData = CustomerPrimaryInfoView::loadByPost($_POST);
         $response = ConnectorApi::savePrimaryInfo($saveData);
-        $npi = $_POST["form_npi"];
+        $npi = $_POST["form_npi"] ?? "";
         $saveOk = is_object($response) && !empty($response->isSuccess);
         if ($saveOk) {
             echo "<span class='alert alert-success mx-3'>" . xlt("Primary information saved successfully") . "</span>";
@@ -61,6 +61,10 @@ if (!empty($_POST)) {
 if ($npi && $data === null) {
     $data = ConnectorApi::getPrimaryInfoByNpi($npi);
 }
+if (!is_object($data)) {
+    // New primary, or the NPI wasn't found (the API answers 404): an empty form.
+    $data = null;
+}
 
 ?>
 <!DOCTYPE html>
@@ -76,7 +80,7 @@ if ($npi && $data === null) {
 </head>
 <body>
     <div class="container-fluid">
-        <form class="form" method='post' name='theform' action="primary_config_edit.php?npi=<?php echo attr_url($data->npi); ?>&csrf_token_form=<?php echo CsrfHelper::collectCsrfToken(); ?>">
+        <form class="form" method='post' name='theform' action="primary_config_edit.php?npi=<?php echo attr_url($data->npi ?? $npi); ?>&csrf_token_form=<?php echo CsrfHelper::collectCsrfToken(); ?>">
             <input type="hidden" name="csrf_token_form" value="<?php echo CsrfHelper::collectCsrfToken(); ?>" />
             <div class="row">
                 <div class="col-sm-6">
