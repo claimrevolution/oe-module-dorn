@@ -56,13 +56,13 @@ $isAuth = AclMain::aclCheckCore('admin', 'users') ?? false;
             } ?>" >
                 <a class="nav-link" href="results.php"><?php echo xlt("Results"); ?></a>
             </li>
+            <?php if ($isAuth) { ?>
             <li class="nav-item <?php
             if ($tab == "routes") {
                 echo "active";
             } ?>" >
                 <a class="nav-link" href="routes.php"><?php echo xlt("Route List"); ?></a>
             </li>
-            <?php if ($isAuth) { ?>
             <li class="nav-item <?php
             if ($tab == "setup") {
                 echo "active";

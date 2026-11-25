@@ -15,8 +15,10 @@ require_once "../../../../globals.php";
 use OpenEMR\Common\Acl\AccessDeniedHelper;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
-use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Modules\Dorn\ConnectorApi;
+use OpenEMR\Modules\Dorn\CsrfHelper;
+use OpenEMR\Modules\Dorn\DisplayHelper;
+use OpenEMR\Modules\Dorn\LabRouteSetup;
 
 //this is needed along with setupHeader() to get the pop up to appear
 
@@ -26,41 +28,48 @@ if (!AclMain::aclCheckCore('admin', 'users')) {
     AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: DORN - Routes", $pageTitle);
 }
 
+$datas = [];
+$apiErrors = [];
+$apiUnreachable = false;
+$deleteMessage = '';
+$deleteOk = false;
+$loadRoutes = false;
+
 if (!empty($_POST)) {
-    if (isset($_POST['SubmitButton'])) {
-        $datas = ConnectorApi::getRoutesFromDorn();
-        if ($datas == null) {
-            $datas = [];
-        }
-    }
+    CsrfHelper::checkCsrfInput(INPUT_POST, dieOnFail: true);
+    $loadRoutes = isset($_POST['SubmitButton']);
 }
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'delete') {
-    $result = ConnectorApi::deleteRoutesFromDorn(
-        $_POST['labGuid'] ?? '',
-        $_POST['accountNumber'] ?? ''
-    );
-    $datas = ConnectorApi::getRoutesFromDorn();
-    if ($datas == null) {
-        $datas = [];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
+    $labGuid = $_POST['labGuid'] ?? '';
+    $accountNumber = $_POST['accountNumber'] ?? '';
+    $result = ConnectorApi::deleteRoutesFromDorn($labGuid, $accountNumber);
+    $deleteOk = is_object($result) && !empty($result->isSuccess);
+    if ($deleteOk) {
+        // DORN no longer has the route: drop it here too so OpenEMR stops offering it for orders.
+        LabRouteSetup::removeLocalRoute($labGuid, $accountNumber);
+        $deleteMessage = xl('The route was deleted.');
+    } else {
+        $deleteMessage = (is_object($result) && !empty($result->responseMessage))
+            ? $result->responseMessage
+            : xl('The route could not be deleted: no response from the lab service.');
     }
+    $loadRoutes = true;
+}
+
+if ($loadRoutes) {
+    $response = ConnectorApi::getRoutesFromDorn();
+    $apiUnreachable = $response === '';
+    $split = DisplayHelper::splitErrorRows($response);
+    $datas = $split['rows'];
+    $apiErrors = $split['errors'];
 }
 ?>
 <html lang="">
 <head>
-    <?php Header::setupHeader(['datetime-picker']); ?>
+    <?php Header::setupHeader(); ?>
     <title> <?php echo text($pageTitle); ?>  </title>
 </head>
-<script>
-    $(function () {
-        $('.datepicker').datetimepicker({
-            <?php $datetimepicker_timepicker = false; ?>
-            <?php $datetimepicker_showseconds = false; ?>
-            <?php $datetimepicker_formatInput = false; ?>
-            <?php require(OEGlobalsBag::getInstance()->get('srcdir') . '/js/xl/jquery-datetimepicker-2-5-4.js.php'); ?>
-        });
-    });
-
-</script>
 <body>
     <div class="row">
         <div class="col">
@@ -77,6 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'delete') {
                     <div class="row">
                         <div class="col">
                             <form method="post" action="routes.php">
+                                <input type="hidden" name="csrf_token_form" value="<?php echo attr(CsrfHelper::collectCsrfToken()); ?>" />
                                 <div class="row">
                                     <div class="col-md-1">
                                         <button type="submit" name="SubmitButton" class="btn btn-primary" onclick="$('#loading').removeClass(('d-none'));"><?php echo xlt("Submit") ?></button>
@@ -88,9 +98,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'delete') {
                     </div>
                     <div class="row">
                         <div class="col">
+                            <?php if ($deleteMessage !== '') : ?>
+                                <div class="alert <?php echo $deleteOk ? 'alert-success' : 'alert-danger'; ?> my-3" role="alert">
+                                    <?php echo text($deleteMessage); ?>
+                                </div>
+                            <?php endif; ?>
+                            <?php require '../templates/api_errors.php'; ?>
                             <?php if (empty($datas)) : ?>
                                 <div class="alert alert-info my-3">
-                                    <?php xlt("No routes found") ?>
+                                    <?php echo xlt("No routes found"); ?>
                                 </div>
                             <?php else : ?>
                                 <table class="table table-hover table-striped">
@@ -115,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'delete') {
                                             <td scope="row"><?php echo text($data->primaryPhone) ?></td>
                                             <td scope="row">
                                                 <?php if (!empty($data->primaryEmail)) : ?>
-                                                    <a href="mailto:<?php attr($data->primaryEmail) ?>">
+                                                    <a href="mailto:<?php echo attr($data->primaryEmail) ?>">
                                                         <?php echo text($data->primaryEmail) ?>
                                                     </a>
                                                 <?php endif; ?>
@@ -130,10 +146,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'delete') {
                                             </td>
                                             <td scope="row">
                                                 <form method="post" action="routes.php" class="d-inline">
+                                                    <input type="hidden" name="csrf_token_form" value="<?php echo attr(CsrfHelper::collectCsrfToken()); ?>">
                                                     <input type="hidden" name="action" value="delete">
                                                     <input type="hidden" name="labGuid" value="<?php echo attr($data->labGuid) ?>">
                                                     <input type="hidden" name="accountNumber" value="<?php echo attr($data->accountNumber) ?>">
-                                                    <button class="btn btn-sm btn-danger" onclick="return confirm('Delete this route?')">
+                                                    <button class="btn btn-sm btn-danger" onclick="return confirm(<?php echo attr(xlj('Delete this route? It is removed from DORN and OpenEMR stops offering it for orders.')); ?>)">
                                                         <?php echo xlt('Delete') ?>
                                                     </button>
                                                 </form>

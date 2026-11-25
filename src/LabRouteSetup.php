@@ -120,6 +120,34 @@ class LabRouteSetup
         $record = sqlQuery($sql_pp_search, [$npi, $active, $notes]);
         return $record['ppid'];
     }
+    /**
+     * After DORN has deleted a route: remove its mod_dorn_routes row(s) and deactivate the
+     * procedure_providers row it was linked to, unless another local route still uses that
+     * provider, so OpenEMR stops offering the route for orders. Order history keeps its lab_id.
+     */
+    public static function removeLocalRoute($labGuid, $labAccountNumber): void
+    {
+        $routes = sqlStatement(
+            "SELECT DISTINCT ppid FROM mod_dorn_routes WHERE lab_guid = ? AND lab_account_number = ?",
+            [$labGuid, $labAccountNumber]
+        );
+        $ppids = [];
+        while ($row = sqlFetchArray($routes)) {
+            if (!empty($row['ppid'])) {
+                $ppids[] = (int) $row['ppid'];
+            }
+        }
+
+        sqlStatement("DELETE FROM mod_dorn_routes WHERE lab_guid = ? AND lab_account_number = ?", [$labGuid, $labAccountNumber]);
+
+        foreach ($ppids as $ppid) {
+            $stillUsed = sqlQuery("SELECT 1 AS used FROM mod_dorn_routes WHERE ppid = ? LIMIT 1", [$ppid]);
+            if (empty($stillUsed)) {
+                sqlStatement("UPDATE procedure_providers SET active = 0 WHERE ppid = ?", [$ppid]);
+            }
+        }
+    }
+
     public static function createDornRoute($labName, $routeGuid, $labGuid, $ppid, $uid, $lineBreakChar, $labAccountNumber)
     {
         $sql = "INSERT INTO mod_dorn_routes (lab_guid, lab_name, ppid, route_guid, uid, text_line_break_character, lab_account_number)

@@ -196,6 +196,8 @@ class Bootstrap
         $menuItem->requirement = 0;
         $menuItem->target = 'mod';
         $menuItem->menu_id = 'mod0';
+        // index.php has no ACL check of its own ("covered by the menu item"), and the everyday tabs
+        // (Orders, Results) need patients/lab; the admin tabs check admin/users on top of that.
         $menuItem->acl_req = ["patients", "lab"];
         $menuItem->label = xlt("DORN Lab Integration");
         $menuItem->global_req = [];
@@ -203,12 +205,6 @@ class Bootstrap
         // doesn't break any modules.
         $menuItem->url = "/interface/modules/custom_modules/oe-module-dorn/public/index.php";
         $menuItem->children = [];
-
-        /**
-         * This defines the Access Control List properties that are required to use this module.
-         * Several examples are provided
-         */
-        $menuItem->acl_req = [];
 
         /**
          * If you would like to restrict this menu to only logged in users who have access to see all user data
