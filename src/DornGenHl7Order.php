@@ -12,8 +12,8 @@
 
 namespace OpenEMR\Modules\Dorn;
 
-use OpenEMR\Common\Logging\EventAuditLogger;
-use OpenEMR\Common\Session\SessionWrapperFactory;
+use OpenEMR\Modules\Dorn\Compat\AuditLoggerCompat;
+use OpenEMR\Modules\Dorn\Compat\SessionCompat;
 
 class DornGenHl7Order extends GenHl7OrderBase
 {
@@ -775,9 +775,8 @@ class DornGenHl7Order extends GenHl7OrderBase
             }
         }
 
-        $session = SessionWrapperFactory::getInstance()->getActiveSession();
         // Falling through to here indicates success.
-        EventAuditLogger::getInstance()->newEvent("proc_order_xmit", $session->get('authUser'), $session->get('authProvider'), 1, "ID: $msgid Protocol: $protocol Host: DORN");
+        AuditLoggerCompat::logger()->newEvent("proc_order_xmit", SessionCompat::get('authUser'), SessionCompat::get('authProvider'), 1, "ID: $msgid Protocol: $protocol Host: DORN");
         return $responseMessage;
     }
 }

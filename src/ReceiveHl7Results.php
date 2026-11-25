@@ -15,9 +15,9 @@ namespace OpenEMR\Modules\Dorn;
 use Document;
 use OpenEMR\BC\ServiceContainer;
 use OpenEMR\Common\Database\QueryUtils;
-use OpenEMR\Common\Logging\EventAuditLogger;
-use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\OEGlobalsBag;
+use OpenEMR\Modules\Dorn\Compat\AuditLoggerCompat;
+use OpenEMR\Modules\Dorn\Compat\SessionCompat;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\models\ReceiveResultsResponseModel;
 
@@ -708,7 +708,9 @@ class ReceiveHl7Results
                         $lkup = $this->lookupTestCode($lab_id, $in_procedure_code);
                         $code_type = ($lkup['procedure_type'] ?? '') ? trim($lkup['procedure_type']) : '';
                         $code_transport = ($lkup['transport'] ?? '') ? trim($lkup['transport']) : '';
-                        $pcrow = QueryUtils::inTransaction(function () use ($in_orderid, $in_procedure_code, $in_procedure_name, $code_type, $code_transport, $pcquery, $pcqueryargs) {
+                        // sqlBeginTrans and friends exist on every supported line; QueryUtils::inTransaction is not on 7.x.
+                        sqlBeginTrans();
+                        try {
                             $procedure_order_seq = sqlQuery(
                                 <<<'SQL'
                                 SELECT IFNULL(MAX(procedure_order_seq), 0) + 1 AS increment
@@ -737,8 +739,12 @@ class ReceiveHl7Results
                                     $code_transport,
                                 ]
                             );
-                            return sqlQuery($pcquery, $pcqueryargs);
-                        });
+                            $pcrow = sqlQuery($pcquery, $pcqueryargs);
+                            sqlCommitTrans();
+                        } catch (\Throwable $txError) {
+                            sqlRollbackTrans();
+                            throw $txError;
+                        }
                     } else {
                         // Dry run, make a dummy procedure_order_code row.
                         $pcrow = [
@@ -1088,11 +1094,10 @@ class ReceiveHl7Results
         if ($fatal) {
             $rhl7_return['mssgs'][] = '*' . $msg;
             $rhl7_return['fatal'] = true;
-            $session = SessionWrapperFactory::getInstance()->getActiveSession();
-            EventAuditLogger::getInstance()->newEvent(
+            AuditLoggerCompat::logger()->newEvent(
                 "lab-results-error",
-                $session->get('authUser'),
-                $session->get('authProvider'),
+                SessionCompat::get('authUser'),
+                SessionCompat::get('authProvider'),
                 0,
                 $msg
             );
@@ -1563,8 +1568,7 @@ class ReceiveHl7Results
             return;
         }
 
-        $session = SessionWrapperFactory::getInstance()->getActiveSession();
-        $authUser = $session->get('authUser');
+        $authUser = SessionCompat::get('authUser');
         $message_sender = $authUser;
         $message_group = 'Default';
         $authorized = '0';
