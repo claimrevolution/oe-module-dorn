@@ -9,6 +9,28 @@ CREATE TABLE IF NOT EXISTS `mod_dorn_routes`(
   ,PRIMARY KEY (`lab_guid`, `route_guid`)
 );
 
+-- DORN environments (2.0.0). Added with ALTER rather than in the CREATE above so this file also
+-- brings an existing table up to date. Installs that never re-run this file get the same changes
+-- from DornSchema::ensure() the first time a module page loads.
+-- dorn_environment: the DORN environment ('test' or 'production') the route was created in.
+-- Routes from before it are DORN test routes, the only DORN environment offered until now.
+#IfMissingColumn mod_dorn_routes dorn_environment
+ALTER TABLE `mod_dorn_routes` ADD COLUMN `dorn_environment` VARCHAR(20) DEFAULT NULL;
+UPDATE `mod_dorn_routes` SET `dorn_environment` = 'test' WHERE `dorn_environment` IS NULL;
+#EndIf
+
+-- retired_at: set when "Retire DORN ... setup" retires the route after the key moved environment.
+#IfMissingColumn mod_dorn_routes retired_at
+ALTER TABLE `mod_dorn_routes` ADD COLUMN `retired_at` DATETIME DEFAULT NULL;
+#EndIf
+
+-- The module's own settings, e.g. the DORN environment this OpenEMR's setup was made in.
+CREATE TABLE IF NOT EXISTS `mod_dorn_settings` (
+  `setting_key` VARCHAR(64) NOT NULL PRIMARY KEY,
+  `setting_value` TEXT DEFAULT NULL,
+  `updated_at` DATETIME DEFAULT NULL
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS `mod_dorn_compendium` (
   `compendium_id` BIGINT(20) NOT NULL AUTO_INCREMENT,
   `lab_guid` VARCHAR(100) NULL,

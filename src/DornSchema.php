@@ -1,0 +1,117 @@
+<?php
+
+/**
+ * Brings the module's tables up to date on installs that predate them.
+ *
+ * table.sql only runs when the module is installed, and the module has no versioned upgrade
+ * scripts, so a site that updates the module's files keeps its old tables. Like ZitadelKeyStore
+ * does for mod_dorn_auth, this adds what is missing the first time a page needs it:
+ *  - mod_dorn_settings, the module's own key/value settings;
+ *  - mod_dorn_routes.dorn_environment, the DORN environment a route was created in. Routes that
+ *    existed before it are DORN test routes (DORN production was not offered before), so they
+ *    are marked 'test';
+ *  - mod_dorn_routes.retired_at, set when "Retire DORN ... setup" retires a route.
+ * The same statements are in table.sql for new installs.
+ *
+ * @package   OpenEMR
+ * @link      https://www.open-emr.org
+ * @author    Brad Sharp <brad.sharp@claimrev.com>
+ * @copyright Copyright (c) 2026 Brad Sharp <brad.sharp@claimrev.com>
+ * @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
+ */
+
+declare(strict_types=1);
+
+namespace OpenEMR\Modules\Dorn;
+
+use OpenEMR\Common\Database\QueryUtils;
+
+final class DornSchema
+{
+    /** Bump when ensure() learns a new change; installs at this version skip the checks. */
+    public const VERSION = 1;
+
+    public const SETTINGS_TABLE = 'mod_dorn_settings';
+    public const ROUTES_TABLE = 'mod_dorn_routes';
+
+    public const CREATE_SETTINGS = "CREATE TABLE IF NOT EXISTS `mod_dorn_settings` ("
+        . "`setting_key` VARCHAR(64) NOT NULL PRIMARY KEY, "
+        . "`setting_value` TEXT DEFAULT NULL, "
+        . "`updated_at` DATETIME DEFAULT NULL"
+        . ") ENGINE=InnoDB";
+
+    private const SCHEMA_VERSION_KEY = 'schema_version';
+
+    private static ?bool $ready = null;
+
+    /**
+     * Whether the settings table and the routes' environment columns are there, adding them when
+     * they are not. Checked once per request; false (logged) when the database refused a change or
+     * the module's tables were never installed, in which case callers skip the environment checks.
+     */
+    public static function ensure(): bool
+    {
+        if (self::$ready !== null) {
+            return self::$ready;
+        }
+        try {
+            if (self::installedVersion() >= self::VERSION) {
+                return self::$ready = true;
+            }
+            QueryUtils::sqlStatementThrowException(self::CREATE_SETTINGS);
+            if (!QueryUtils::existsTable(self::ROUTES_TABLE)) {
+                // table.sql never ran; nothing else in the module works either.
+                return self::$ready = false;
+            }
+            if (!self::hasColumn(self::ROUTES_TABLE, 'dorn_environment')) {
+                self::addColumn("ALTER TABLE `mod_dorn_routes` ADD COLUMN `dorn_environment` VARCHAR(20) DEFAULT NULL", 'dorn_environment');
+                QueryUtils::sqlStatementThrowException("UPDATE `mod_dorn_routes` SET `dorn_environment` = 'test' WHERE `dorn_environment` IS NULL");
+            }
+            if (!self::hasColumn(self::ROUTES_TABLE, 'retired_at')) {
+                self::addColumn("ALTER TABLE `mod_dorn_routes` ADD COLUMN `retired_at` DATETIME DEFAULT NULL", 'retired_at');
+            }
+            QueryUtils::sqlStatementThrowException(
+                "INSERT INTO `mod_dorn_settings` (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) "
+                . "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()",
+                [self::SCHEMA_VERSION_KEY, (string) self::VERSION]
+            );
+            return self::$ready = true;
+        } catch (\Throwable $e) {
+            error_log('DORN module: could not update its tables, so DORN environment checks are off: ' . $e->getMessage());
+            return self::$ready = false;
+        }
+    }
+
+    private static function installedVersion(): int
+    {
+        if (!QueryUtils::existsTable(self::SETTINGS_TABLE)) {
+            return 0;
+        }
+        $row = QueryUtils::querySingleRow(
+            "SELECT setting_value FROM `mod_dorn_settings` WHERE setting_key = ?",
+            [self::SCHEMA_VERSION_KEY]
+        );
+        return is_array($row) ? (int) ($row['setting_value'] ?? 0) : 0;
+    }
+
+    private static function hasColumn(string $table, string $column): bool
+    {
+        $row = QueryUtils::querySingleRow(
+            "SELECT 1 AS found FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+            [$table, $column]
+        );
+        return is_array($row) && !empty($row['found']);
+    }
+
+    /** Runs an ADD COLUMN, tolerating another request that added the same column first. */
+    private static function addColumn(string $alter, string $column): void
+    {
+        try {
+            QueryUtils::sqlStatementThrowException($alter);
+        } catch (\Throwable $e) {
+            if (!self::hasColumn(self::ROUTES_TABLE, $column)) {
+                throw $e;
+            }
+        }
+    }
+}

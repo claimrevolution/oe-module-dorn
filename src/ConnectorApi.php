@@ -452,6 +452,38 @@ class ConnectorApi
     }
 
     /**
+     * The DORN environment ClaimRev put this account on (GET api/Customer/v1/DornEnvironment), with
+     * the HTTP status: 200 with { environment, configurationName }, 404 from an API older than the
+     * endpoint, 403 when the service user isn't linked, 0 when the API can't be reached.
+     * Most pages go through DornEnvironmentService, which caches this.
+     *
+     * @return array{status: int, body: string}
+     */
+    public static function getDornEnvironmentResult(): array
+    {
+        $url = ConnectorApi::getServerInfo() . "/api/Customer/v1/DornEnvironment";
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ConnectorApi::buildHeader());
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        // The banner asks on every module page (when the cache is stale), so don't hang a page on it.
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $result = curl_exec($ch);
+        $httpcode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = ($result === false) ? curl_error($ch) : '';
+        curl_close($ch);
+        if ($result === false) {
+            error_log('DORN API cURL error (GET ' . $url . '): ' . $curlErr);
+            return ['status' => 0, 'body' => ''];
+        }
+        if ($httpcode !== 200) {
+            error_log('DORN API error: HTTP ' . $httpcode . ' from GET ' . $url);
+        }
+        return ['status' => $httpcode, 'body' => (string) $result];
+    }
+
+    /**
      * A ZITADEL access token for the DORN API: the cached one while it is still fresh, otherwise a
      * new one from the JWT-bearer exchange (RFC 7523) with the module's service-user key.
      *
