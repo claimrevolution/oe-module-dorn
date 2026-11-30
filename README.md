@@ -30,7 +30,10 @@ shims in `src/Compat/`. Requires PHP 8.1 or later.
      (development). It selects the ZITADEL instance the module signs in to:
      `https://auth.claimrev.com` for P, `https://auth-staging.claimrev.com`
      for S and D.
-   - **API URL**: the DORN API for that environment, supplied by ClaimRev.
+     P is ClaimRev production, which practices use even while their DORN
+     account is still on DORN test (UAT).
+   - **API URL** (optional): leave blank to use the DORN API of the ClaimRev
+     environment. Set it only to point the module at another DORN API.
 2. **DORN > Setup**: upload the ZITADEL service-user key file (JSON) that
    ClaimRev provides, then **Save Key and Test Connection**. The key must come
    from the same environment as the setting above; a staging key will not
@@ -48,6 +51,25 @@ project (`urn:zitadel:iam:org:project:id:<projectId>:aud`). The access token is
 cached until shortly before it expires. The key file and the token are stored
 encrypted in the `mod_dorn_auth` table; only the key id, service user id and
 expiry are ever shown.
+
+### DORN test and production
+
+ClaimRev puts each DORN account on DORN test (UAT) or DORN production, and the
+module asks the API which one (`GET api/Customer/v1/DornEnvironment`, cached
+for a few minutes). The Connectivity and Setup tabs show it, and every DORN
+screen shows a **TEST** banner while the account is on DORN test.
+
+The module remembers which DORN environment its setup (routes, the procedure
+providers it created, installed compendiums) was made in. One OpenEMR works
+with one DORN environment at a time, so after the key is replaced with one
+whose account is on the other environment, creating routes, installing
+compendiums and sending orders are blocked until an administrator presses
+**Retire DORN test setup** (or production) on the Setup tab. That retires the
+old routes, makes their procedure providers inactive and renames them (for
+example `LabCorp (DORN test)`), and makes their compendium tests inactive.
+Nothing is deleted, so past orders keep their history. Then create the routes
+again for the new environment. If the API can't report the environment (an
+older API, or a key not yet linked), nothing is blocked and no banner shows.
 
 The DORN API maps the service user to your DORN account. If the Setup tab says
 the service user is *not linked*, ask ClaimRev to link it.

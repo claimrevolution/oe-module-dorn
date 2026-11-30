@@ -11,6 +11,21 @@ Upgrade steps:
    and press **Save Key and Test Connection**.
 
 Changes:
+- **DORN test and production.** The module asks the API which DORN environment
+  ClaimRev put the account on (`GET api/Customer/v1/DornEnvironment`, new in
+  the API) and shows it on the Connectivity and Setup tabs, with a **TEST**
+  banner on every DORN screen while it is DORN test (UAT). It records the
+  environment each route was created in (`mod_dorn_routes.dorn_environment`)
+  and the environment of the whole setup (`mod_dorn_settings`). When the key's
+  account is on the other environment, route creation, compendium install and
+  ordering are blocked until **Retire DORN test setup** (Setup tab) retires the
+  old routes, deactivates and renames their procedure providers and makes their
+  compendium tests inactive. An API without the endpoint (404) or a key not
+  linked yet (403) leaves the environment unknown: no banner, nothing blocked.
+  Existing routes are marked DORN test. The new columns and table are added on
+  the first page load if the module's SQL isn't re-run.
+- The **API URL** global is optional: blank uses the ClaimRev environment's
+  DORN API (production for P, development's for S and D).
 - New `ZitadelAuth` (key-file parsing, RS256 assertion, JWT-bearer token request)
   and `ZitadelKeyStore` (encrypted key and cached token), ported from ClaimRev
   Connect 2.2.0.
