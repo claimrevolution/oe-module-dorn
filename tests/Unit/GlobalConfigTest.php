@@ -38,4 +38,26 @@ final class GlobalConfigTest extends TestCase
 
         self::assertSame('https://dornapi.example.test', $config->getApiServer());
     }
+
+    /** @return iterable<string, array{mixed, mixed, string}> */
+    public static function apiServers(): iterable
+    {
+        yield 'production default' => ['P', null, 'https://labs-claimrev-com-36l5lnbana-uc.a.run.app'];
+        yield 'development default' => ['D', '', 'https://dornapi-urogaksyea-uc.a.run.app'];
+        yield 'staging uses the development API' => ['S', '   ', 'https://dornapi-urogaksyea-uc.a.run.app'];
+        yield 'unset environment is production' => [null, null, 'https://labs-claimrev-com-36l5lnbana-uc.a.run.app'];
+        yield 'override wins' => ['P', 'https://dornapi.example.test', 'https://dornapi.example.test'];
+        yield 'override loses its trailing slash' => ['D', ' https://dornapi.example.test/ ', 'https://dornapi.example.test'];
+    }
+
+    #[DataProvider('apiServers')]
+    public function testTheApiServerFallsBackByEnvironment(mixed $environment, mixed $override, string $expected): void
+    {
+        $config = new GlobalConfig([
+            GlobalConfig::CONFIG_OPTION_ENVIRONMENT => $environment,
+            GlobalConfig::CONFIG_OPTION_API_URL => $override,
+        ]);
+
+        self::assertSame($expected, $config->getApiServer());
+    }
 }
