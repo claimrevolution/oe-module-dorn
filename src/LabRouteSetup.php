@@ -102,11 +102,20 @@ class LabRouteSetup
         }
         return $ppid;
     }
+    /**
+     * " AND <alias>.retired_at IS NULL" once DornSchema has added the column, so queries for the
+     * current setup skip routes retired by "Retire DORN ... setup"; '' on an install it couldn't update.
+     */
+    public static function activeRouteFilter(string $alias = 'dr'): string
+    {
+        return DornSchema::ensure() ? " AND {$alias}.retired_at IS NULL" : '';
+    }
+
     public static function getProcedureIdProviderByLabGuid($labGuid)
     {
         $sql = "SELECT DISTINCT dr.ppid
                 FROM `mod_dorn_routes` dr
-            WHERE dr.lab_guid = ?";
+            WHERE dr.lab_guid = ?" . self::activeRouteFilter();
         $records = sqlStatement($sql, [$labGuid]);
         return $records;
     }
@@ -118,7 +127,7 @@ class LabRouteSetup
                     pp.ppid = dr.ppid
                 INNER JOIN users u on
                     u.id = dr.uid
-            WHERE dr.lab_guid = ? AND dr.route_guid = ?";
+            WHERE dr.lab_guid = ? AND dr.route_guid = ?" . self::activeRouteFilter();
         $record = sqlQuery($sql, [$labGuid, $routeGuid]);
         return $record;
     }
@@ -142,11 +151,13 @@ class LabRouteSetup
      * After DORN has deleted a route: remove its mod_dorn_routes row(s) and deactivate the
      * procedure_providers row it was linked to, unless another local route still uses that
      * provider, so OpenEMR stops offering the route for orders. Order history keeps its lab_id.
+     * Retired routes are left alone: the route DORN deleted belongs to the key's environment.
      */
     public static function removeLocalRoute($labGuid, $labAccountNumber): void
     {
+        $active = self::activeRouteFilter('mod_dorn_routes');
         $routes = sqlStatement(
-            "SELECT DISTINCT ppid FROM mod_dorn_routes WHERE lab_guid = ? AND lab_account_number = ?",
+            "SELECT DISTINCT ppid FROM mod_dorn_routes WHERE lab_guid = ? AND lab_account_number = ?" . $active,
             [$labGuid, $labAccountNumber]
         );
         $ppids = [];
@@ -156,7 +167,7 @@ class LabRouteSetup
             }
         }
 
-        sqlStatement("DELETE FROM mod_dorn_routes WHERE lab_guid = ? AND lab_account_number = ?", [$labGuid, $labAccountNumber]);
+        sqlStatement("DELETE FROM mod_dorn_routes WHERE lab_guid = ? AND lab_account_number = ?" . $active, [$labGuid, $labAccountNumber]);
 
         foreach ($ppids as $ppid) {
             $stillUsed = sqlQuery("SELECT 1 AS used FROM mod_dorn_routes WHERE ppid = ? LIMIT 1", [$ppid]);
@@ -166,14 +177,26 @@ class LabRouteSetup
         }
     }
 
-    public static function createDornRoute($labName, $routeGuid, $labGuid, $ppid, $uid, $lineBreakChar, $labAccountNumber)
+    /**
+     * @param ?string $dornEnvironment the DORN environment the route was created in ("test" or
+     *        "production"), or null when the API didn't say. Saving a route also un-retires it.
+     */
+    public static function createDornRoute($labName, $routeGuid, $labGuid, $ppid, $uid, $lineBreakChar, $labAccountNumber, ?string $dornEnvironment = null)
     {
-        $sql = "INSERT INTO mod_dorn_routes (lab_guid, lab_name, ppid, route_guid, uid, text_line_break_character, lab_account_number)
+        if (DornSchema::ensure()) {
+            $sql = "INSERT INTO mod_dorn_routes (lab_guid, lab_name, ppid, route_guid, uid, text_line_break_character, lab_account_number, dorn_environment, retired_at)
+                VALUES (?,?,?,?,?,?,?,?,NULL)
+                ON DUPLICATE KEY UPDATE lab_name = VALUES(lab_name), ppid = VALUES(ppid),
+                uid = VALUES(uid), text_line_break_character = VALUES(text_line_break_character), lab_account_number = VALUES(lab_account_number),
+                dorn_environment = VALUES(dorn_environment), retired_at = NULL";
+            $sqlarr = [$labGuid, $labName, $ppid, $routeGuid, $uid, $lineBreakChar, $labAccountNumber, $dornEnvironment];
+        } else {
+            $sql = "INSERT INTO mod_dorn_routes (lab_guid, lab_name, ppid, route_guid, uid, text_line_break_character, lab_account_number)
                 VALUES (?,?,?,?,?,?,?)
                 ON DUPLICATE KEY UPDATE lab_name = VALUES(lab_name), ppid = VALUES(ppid),
                 uid = VALUES(uid), text_line_break_character = VALUES(text_line_break_character), lab_account_number = VALUES(lab_account_number)";
-
-        $sqlarr = [$labGuid, $labName, $ppid, $routeGuid, $uid, $lineBreakChar, $labAccountNumber];
+            $sqlarr = [$labGuid, $labName, $ppid, $routeGuid, $uid, $lineBreakChar, $labAccountNumber];
+        }
         $result = sqlStatement($sql, $sqlarr);
 
         if (sqlNumRows($result) <= 0) {

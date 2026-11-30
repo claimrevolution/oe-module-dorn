@@ -79,3 +79,4 @@ $isAuth = AclMain::aclCheckCore('admin', 'users') ?? false;
         </ul>
     </div>
 </nav>
+<?php require __DIR__ . '/environment_banner.php'; ?>

@@ -74,7 +74,10 @@ class ReceiveHl7Results
                 INNER JOIN procedure_providers pp ON
                     r.ppid = pp.ppid
                 WHERE lab_guid = ?
-                AND lab_account_number = ?
+                AND lab_account_number = ?"
+                // A lab can have a retired route (from the other DORN environment) and a current
+                // one with the same lab and account: file under the current one.
+                . (DornSchema::ensure() ? " ORDER BY r.retired_at IS NOT NULL" : "") . "
                 LIMIT 1;";
         $record = sqlQuery($sql, [$result->labGuid, $result->accountNumber]);
         if (empty($record)) {

@@ -18,6 +18,7 @@ use OpenEMR\Common\Acl\AccessDeniedHelper;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\CsrfHelper;
+use OpenEMR\Modules\Dorn\DornEnvironmentService;
 use OpenEMR\Modules\Dorn\LabCompendiumInstall;
 
 if (!AclMain::aclCheckCore('admin', 'users')) {
@@ -33,6 +34,8 @@ if (!empty($_POST)) {
 
 $labGuid = (string) ($_POST['labGuid'] ?? $_GET['labGuid'] ?? '');
 $isInstall = ($_POST['action'] ?? '') === 'install';
+// A compendium installed with a key on the other DORN environment than the local setup would mix the two.
+$environmentMismatch = DornEnvironmentService::mismatchedSetup();
 ?>
 <!DOCTYPE html>
 <html>
@@ -41,8 +44,14 @@ $isInstall = ($_POST['action'] ?? '') === 'install';
     <title><?php echo xlt("Install Compendium"); ?></title>
 </head>
 <body class="container-fluid">
+<?php require __DIR__ . '/../templates/environment_banner.php'; ?>
 <?php
-if ($labGuid === '') {
+if ($environmentMismatch !== null) {
+    ?>
+    <div class="alert alert-warning mt-3" role="alert"><?php echo xlt("The compendium was not installed."); ?></div>
+    <button type="button" class="btn btn-secondary" onclick="dlgclose();"><?php echo xlt("Close"); ?></button>
+    <?php
+} elseif ($labGuid === '') {
     ?>
     <div class="alert alert-warning mt-3" role="alert"><?php echo xlt("No lab was given."); ?></div>
     <button type="button" class="btn btn-secondary" onclick="dlgclose();"><?php echo xlt("Close"); ?></button>

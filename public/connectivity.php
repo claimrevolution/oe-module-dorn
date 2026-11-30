@@ -19,6 +19,7 @@ use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\Bootstrap;
 use OpenEMR\Modules\Dorn\ConnectivityInfo;
+use OpenEMR\Modules\Dorn\DornEnvironment;
 
 $tab = "connectivity";
 
@@ -27,6 +28,8 @@ if (!AclMain::aclCheckCore('admin', 'users')) {
 }
 
 $installedVersion = Bootstrap::MODULE_VERSION;
+// Before the navbar, so its environment banner uses this fresh answer rather than the cache.
+$connectivityInfo = new ConnectivityInfo();
 ?>
 <!DOCTYPE html>
 <html lang="">
@@ -40,7 +43,6 @@ $installedVersion = Bootstrap::MODULE_VERSION;
             <?php require '../templates/navbar.php'; ?>
         </div>
     </div>
-    <?php $connectivityInfo = new ConnectivityInfo(); ?>
     <div class="row">
         <div class="col">
             <div class="card mt-3">
@@ -49,12 +51,24 @@ $installedVersion = Bootstrap::MODULE_VERSION;
                 </div>
                 <div class="card-body">
                     <ul class="mb-0">
-                        <li><?php echo xlt("Environment"); ?>: <?php echo text($connectivityInfo->environment); ?></li>
+                        <li><?php echo xlt("ClaimRev Environment"); ?>: <?php echo text($connectivityInfo->environment); ?></li>
                         <li><?php echo xlt("Identity Provider (ZITADEL)"); ?>: <?php echo text($connectivityInfo->zitadelAuthority); ?></li>
                         <li><?php echo xlt("Project"); ?>: <?php echo text($connectivityInfo->zitadelProjectId); ?></li>
                         <li><?php echo xlt("Service User ID"); ?>: <?php echo $connectivityInfo->keyInfo !== null ? text($connectivityInfo->keyInfo['userId']) : xlt("No key configured (see the Setup tab)"); ?></li>
                         <li><?php echo xlt("API Server"); ?>: <?php echo text($connectivityInfo->api_server); ?></li>
                         <li><?php echo xlt("Account Number"); ?>: <?php echo text($connectivityInfo->accountNumber); ?></li>
+                        <li><?php echo xlt("DORN Environment (set by ClaimRev)"); ?>:
+                            <?php if ($connectivityInfo->dornEnvironment !== null && $connectivityInfo->dornEnvironment->isKnown()) { ?>
+                                <strong><?php echo xlt(DornEnvironment::label($connectivityInfo->dornEnvironment->environment)); ?></strong>
+                                <?php if ($connectivityInfo->dornEnvironment->configurationName !== '') { ?>
+                                    (<?php echo text($connectivityInfo->dornEnvironment->configurationName); ?>)
+                                <?php } ?>
+                            <?php } else { ?>
+                                <?php echo xlt("Unknown"); ?>
+                                <span class="text-muted small"><?php echo xlt($connectivityInfo->dornEnvironment?->unknownReason() ?: 'The DORN environment could not be checked.'); ?></span>
+                            <?php } ?>
+                        </li>
+                        <li><?php echo xlt("Local DORN Setup Made On"); ?>: <?php echo $connectivityInfo->setupEnvironment !== null ? xlt(DornEnvironment::label($connectivityInfo->setupEnvironment)) : xlt("No routes yet"); ?></li>
                         <li><?php echo xlt("Token"); ?>: <?php echo $connectivityInfo->hasToken ? xlt("Yes") : xlt("No"); ?></li>
                         <?php if ($connectivityInfo->accountState === ConnectivityInfo::ACCOUNT_NOT_LINKED) { ?>
                             <li class="text-danger"><?php echo xlt("Signed in, but this service user is not linked to a DORN account. Ask ClaimRev to link it."); ?></li>

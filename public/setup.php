@@ -23,6 +23,8 @@ use OpenEMR\Modules\Dorn\Compat\KernelCompat;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Modules\Dorn\DornAuthenticationException;
+use OpenEMR\Modules\Dorn\DornEnvironment;
+use OpenEMR\Modules\Dorn\DornEnvironmentService;
 use OpenEMR\Modules\Dorn\ZitadelKeyStore;
 
 $tab = "setup";
@@ -34,9 +36,11 @@ if (!AclMain::aclCheckCore('admin', 'users')) {
 $globalsConfig = (new Bootstrap(KernelCompat::resolve()->getEventDispatcher()))->getGlobalConfig();
 $actionMessage = '';
 $errorMessage = '';
+$environmentNote = '';
 
-/** Sign in with the stored key and ask the DORN API which account it belongs to. */
-$testConnection = function () use (&$actionMessage, &$errorMessage): void {
+/** Sign in with the stored key and ask the DORN API which account, and which DORN environment, it belongs to. */
+$testConnection = function () use (&$actionMessage, &$errorMessage, &$environmentNote): void {
+    DornEnvironmentService::clearCache();
     try {
         ZitadelKeyStore::clearToken();
         ConnectorApi::getAccessToken();
@@ -47,6 +51,13 @@ $testConnection = function () use (&$actionMessage, &$errorMessage): void {
     $result = ConnectorApi::getAccountNumberResult();
     if ($result['status'] === 200 && $result['account'] !== '') {
         $actionMessage = xlt("Connected to DORN as account") . ' ' . text($result['account']) . '.';
+        $environment = DornEnvironmentService::current(true);
+        if ($environment->isKnown()) {
+            $actionMessage .= ' ' . xlt("DORN environment") . ': <strong>' . xlt(DornEnvironment::label($environment->environment)) . '</strong>'
+                . ($environment->configurationName !== '' ? ' (' . text($environment->configurationName) . ')' : '') . '.';
+        } else {
+            $environmentNote = $environment->unknownReason();
+        }
     } elseif ($result['status'] === 403) {
         $errorMessage = xlt("Signed in, but this service user is not linked to a DORN account. Ask ClaimRev to link it.");
     } elseif ($result['status'] === 401) {
@@ -69,12 +80,35 @@ if (!empty($_POST)) {
         $testConnection();
     } elseif (isset($_POST['removeZitadelKey'])) {
         ZitadelKeyStore::removeKey();
+        DornEnvironmentService::clearCache();
         $actionMessage = xlt("Key removed. The module cannot reach DORN until a new key is saved.");
+    } elseif (isset($_POST['retireSetup'])) {
+        // Ask the API again rather than trusting the cache: retiring is only right once the key
+        // really is on the other DORN environment.
+        $current = DornEnvironmentService::current(true);
+        $mismatch = DornEnvironmentService::mismatchedSetup();
+        if ($mismatch === null || $current->environment === null || $mismatch !== ($_POST['setupEnvironment'] ?? '')) {
+            $errorMessage = xlt("Nothing was retired: the DORN setup already matches the DORN environment of the key, or that environment could not be checked.");
+        } else {
+            try {
+                $retired = DornEnvironmentService::retireSetup($mismatch, $current->environment);
+                $actionMessage = xlt("Retired the old DORN setup") . ' (' . xlt(DornEnvironment::dornName($mismatch)) . '): '
+                    . text((string) $retired['routes']) . ' ' . xlt("routes") . ', '
+                    . text((string) $retired['providers']) . ' ' . xlt("procedure providers") . '. '
+                    . xlt("Create the routes again in Lab Setup to start on") . ' ' . xlt(DornEnvironment::dornName($current->environment)) . '.';
+            } catch (\Throwable $e) {
+                error_log('DORN retire setup failed: ' . $e->getMessage());
+                $errorMessage = xlt("The DORN setup could not be retired; nothing was changed. Details are in the OpenEMR error log.");
+            }
+        }
     }
 }
 
 $keyInfo = ZitadelKeyStore::getKeyInfo();
 $csrf = CsrfHelper::collectCsrfToken();
+$dornEnvironment = DornEnvironmentService::current();
+$setupEnvironment = DornEnvironmentService::setupEnvironment();
+$mismatchedSetup = DornEnvironmentService::mismatchedSetup();
 ?>
 <!DOCTYPE html>
 <html lang="">
@@ -93,6 +127,9 @@ $csrf = CsrfHelper::collectCsrfToken();
             <?php if ($errorMessage !== '') { ?>
                 <div class="alert alert-danger mt-3"><?php echo $errorMessage; ?></div>
             <?php } ?>
+            <?php if ($environmentNote !== '') { ?>
+                <div class="alert alert-info mt-3"><?php echo xlt($environmentNote); ?></div>
+            <?php } ?>
 
             <div class="card mt-3">
                 <div class="card-header">
@@ -100,7 +137,7 @@ $csrf = CsrfHelper::collectCsrfToken();
                 </div>
                 <div class="card-body">
                     <p class="small text-muted">
-                        <?php echo xlt("Environment"); ?>: <?php echo text($globalsConfig->getEnvironment()); ?>
+                        <?php echo xlt("ClaimRev Environment"); ?>: <?php echo text($globalsConfig->getEnvironment()); ?>
                         &middot; <?php echo xlt("Identity provider"); ?>: <?php echo text($globalsConfig->getZitadelAuthority()); ?>
                         &middot; <?php echo xlt("DORN API"); ?>: <?php echo text((string) $globalsConfig->getApiServer()); ?>
                     </p>
@@ -116,7 +153,7 @@ $csrf = CsrfHelper::collectCsrfToken();
                             <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
                             <button type="submit" name="testConnection" class="btn btn-secondary btn-sm"><?php echo xlt("Test Connection"); ?></button>
                         </form>
-                        <form method="post" action="setup.php" class="d-inline" onsubmit="return confirm(<?php echo xlj("Remove the key? The module will not be able to reach DORN until a new one is saved."); ?>);">
+                        <form method="post" action="setup.php" class="d-inline" onsubmit="return confirm(<?php echo attr(xlj("Remove the key? The module will not be able to reach DORN until a new one is saved.")); ?>);">
                             <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
                             <button type="submit" name="removeZitadelKey" class="btn btn-outline-danger btn-sm"><?php echo xlt("Remove Key"); ?></button>
                         </form>
@@ -146,6 +183,39 @@ $csrf = CsrfHelper::collectCsrfToken();
                     </script>
                 </div>
             </div>
+
+            <?php if ($keyInfo !== null) { ?>
+            <div class="card mt-3">
+                <div class="card-header">
+                    <h5 class="mb-0"><?php echo xlt("DORN Environment"); ?></h5>
+                </div>
+                <div class="card-body">
+                    <ul class="small mb-2">
+                        <li><?php echo xlt("DORN environment of the key's account (set by ClaimRev)"); ?>:
+                            <?php if ($dornEnvironment->isKnown()) { ?>
+                                <strong><?php echo xlt(DornEnvironment::label($dornEnvironment->environment)); ?></strong>
+                                <?php if ($dornEnvironment->configurationName !== '') { ?>
+                                    (<?php echo text($dornEnvironment->configurationName); ?>)
+                                <?php } ?>
+                            <?php } else { ?>
+                                <?php echo xlt("Unknown"); ?> &middot; <span class="text-muted"><?php echo xlt($dornEnvironment->unknownReason()); ?></span>
+                            <?php } ?>
+                        </li>
+                        <li><?php echo xlt("This OpenEMR's DORN setup was made on"); ?>:
+                            <?php echo $setupEnvironment !== null ? xlt(DornEnvironment::label($setupEnvironment)) : xlt("No routes yet"); ?>
+                        </li>
+                    </ul>
+                    <p class="small text-muted mb-2"><?php echo xlt("One OpenEMR works with one DORN environment at a time. When the key is replaced with one whose account is on the other DORN environment (for example a test account's key with the practice's production key), retire the old setup first. Its routes are retired, the procedure providers it created are made inactive and renamed (for example LabCorp (DORN test)), and their compendium tests are made inactive. Nothing is deleted, so past orders keep their history. Then create the routes again for the new environment."); ?></p>
+                    <?php if ($mismatchedSetup !== null) { ?>
+                        <form method="post" action="setup.php" onsubmit="return confirm(<?php echo attr(xlj("Retire this DORN setup? Its routes, procedure providers and compendium tests stop being offered for orders. Nothing is deleted.")); ?>);">
+                            <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
+                            <input type="hidden" name="setupEnvironment" value="<?php echo attr($mismatchedSetup); ?>" />
+                            <button type="submit" name="retireSetup" class="btn btn-danger btn-sm"><?php echo xlt(DornEnvironment::retireButtonLabel($mismatchedSetup)); ?></button>
+                        </form>
+                    <?php } ?>
+                </div>
+            </div>
+            <?php } ?>
         </div>
     </div>
 </body>

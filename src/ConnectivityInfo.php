@@ -35,6 +35,10 @@ class ConnectivityInfo
     /** One of the ACCOUNT_* states: what the API said about the signed-in service user. */
     public string $accountState = '';
     public int $accountHttpStatus = 0;
+    /** The DORN environment ClaimRev put the account on, asked fresh (not from the banner's cache). */
+    public ?DornEnvironmentStatus $dornEnvironment = null;
+    /** The DORN environment this OpenEMR's setup was made in; null before any route. */
+    public ?string $setupEnvironment = null;
 
     public const ACCOUNT_LINKED = 'linked';
     /** 403: signed in, but the service user isn't linked to a Dorn customer. */
@@ -78,6 +82,13 @@ class ConnectivityInfo
             $this->tokenError = $e->getMessage();
         } catch (\Throwable) {
             // Leave hasToken/accountNumber at their defaults on any other failure.
+        }
+
+        try {
+            $this->dornEnvironment = DornEnvironmentService::current(true);
+            $this->setupEnvironment = DornEnvironmentService::setupEnvironment();
+        } catch (\Throwable) {
+            // Shown as unknown.
         }
     }
 

@@ -22,6 +22,8 @@ use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\AddressBookAddEdit;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\DisplayHelper;
+use OpenEMR\Modules\Dorn\DornEnvironment;
+use OpenEMR\Modules\Dorn\DornEnvironmentService;
 use OpenEMR\Modules\Dorn\LabRouteSetup;
 use OpenEMR\Modules\Dorn\models\CreateRouteFromPrimaryViewModel;
 
@@ -45,9 +47,13 @@ if (!empty($_POST)) {
     //lets lookup the lab information we want to add a route for!
     $routeData = CreateRouteFromPrimaryViewModel::loadByPost($_POST);
     $eulaMissing = $isEula && !$routeData->eulaAcceptance;
+    // A route made with a key on the other DORN environment than the local setup would mix the two.
+    $environmentMismatch = DornEnvironmentService::mismatchedSetup();
     //create the route on dorn, we have all we need to do so
-    $apiResponse = $eulaMissing ? null : ConnectorApi::createRoute($routeData);
-    if ($eulaMissing) {
+    $apiResponse = ($eulaMissing || $environmentMismatch !== null) ? null : ConnectorApi::createRoute($routeData);
+    if ($environmentMismatch !== null) {
+        $message = xl(DornEnvironment::mismatchMessage($environmentMismatch)) . ' ' . xl("The route was not created.");
+    } elseif ($eulaMissing) {
         $message = xl("You must accept the End User License Agreement to create this route.");
     } elseif (is_object($apiResponse) && !empty($apiResponse->isSuccess)) {
         $labData = ConnectorApi::getLab($routeData->labGuid);
@@ -71,7 +77,11 @@ if (!empty($_POST)) {
             $ppid = LabRouteSetup::createUpdateProcedureProviders($ppid, $labData->name, $routeData->npi, $labData->labGuid, $uid, $routeData->labAccountNumber);
 
             //lets add/update to the new dorn route table
-            $isLabSetup = LabRouteSetup::createDornRoute($apiResponse->labName, $apiResponse->routeGuid, $apiResponse->labGuid, $ppid, $uid, $labData->textLineBreakCharacter, $routeData->labAccountNumber);
+            $routeEnvironment = DornEnvironmentService::current()->environment;
+            $isLabSetup = LabRouteSetup::createDornRoute($apiResponse->labName, $apiResponse->routeGuid, $apiResponse->labGuid, $ppid, $uid, $labData->textLineBreakCharacter, $routeData->labAccountNumber, $routeEnvironment);
+            if ($isLabSetup) {
+                DornEnvironmentService::recordRouteEnvironment($routeEnvironment);
+            }
             $message = $isLabSetup ? xl("Lab has been setup") : xl("Failure creating route!");
         }
     } else {
@@ -114,6 +124,7 @@ if (!is_iterable($primaryInfos)) {
         <div class="row">
             <div class="col-sm-12">
                 <h2><?php echo xlt("DORN Lab Route Configuration") ?></h2>
+                <?php require __DIR__ . '/../templates/environment_banner.php'; ?>
                 <input type="hidden" name="csrf_token_form" value="<?php echo CsrfHelper::collectCsrfToken(); ?>" />
                 <input type="hidden" name="form_labGuid" value="<?php echo attr($labGuid); ?>" />
             </div>

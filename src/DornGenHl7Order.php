@@ -708,6 +708,35 @@ class DornGenHl7Order extends GenHl7OrderBase
      * @param string  $out  The HL7 text to be sent.
      * @return string         Error text, or empty if no errors.
      */
+    /**
+     * Why an order through this route must not go out ('' when it may): the route was retired, or
+     * it was set up in the other DORN environment than the key's, or the setup as a whole still
+     * belongs to the other environment. An unknown environment never blocks.
+     *
+     * @param array<string, mixed> $route the procedure_providers + mod_dorn_routes row
+     */
+    private static function environmentBlock(array $route): string
+    {
+        if (!empty($route['retired_at'])) {
+            return xl('This lab route was retired when the DORN setup moved to another DORN environment. Choose a current lab for the order.');
+        }
+        $current = DornEnvironmentService::current();
+        if (!$current->isKnown()) {
+            return '';
+        }
+        $routeEnvironment = DornEnvironment::parse($route['dorn_environment'] ?? null);
+        if (DornEnvironment::isMismatch($current->environment, $routeEnvironment)) {
+            return xl('This lab route was set up on') . ' ' . xl(DornEnvironment::dornName((string) $routeEnvironment)) . ', '
+                . xl('but your DORN key is now on') . ' ' . xl(DornEnvironment::dornName((string) $current->environment)) . '. '
+                . xl('The order was not sent.');
+        }
+        $mismatch = DornEnvironmentService::mismatchedSetup();
+        if ($mismatch !== null) {
+            return xl(DornEnvironment::mismatchMessage($mismatch)) . ' ' . xl('The order was not sent.');
+        }
+        return '';
+    }
+
     public function sendHl7Order($ppid, $orderId, $out)
     {
         $responseMessage = "";
@@ -734,13 +763,18 @@ class DornGenHl7Order extends GenHl7OrderBase
         }
 
         $d0 = "\r";
+        $environmentTracked = DornSchema::ensure();
         $ppSql = "SELECT * FROM procedure_providers AS pp
             INNER JOIN mod_dorn_routes AS mdr ON
                 pp.ppid = mdr.ppid
-            WHERE pp.ppid = ?";
+            WHERE pp.ppid = ?" . ($environmentTracked ? " ORDER BY mdr.retired_at IS NOT NULL" : "");
         $pprow = sqlQuery($ppSql, [$ppid]);
         if (empty($pprow)) {
             return xl('Procedure provider') . " $ppid " . xl('not found');
+        }
+        $environmentBlock = $environmentTracked ? self::environmentBlock($pprow) : '';
+        if ($environmentBlock !== '') {
+            return $environmentBlock;
         }
 
         $labGuid = $pprow['lab_guid'];
