@@ -229,19 +229,6 @@ class ConnectorApi
         return ConnectorApi::postData($url, $data);
     }
 
-    public static function getPrimaryInfoByNpi($npi)
-    {
-        $api_server = ConnectorApi::getServerInfo();
-        $url = $api_server . "/api/Customer/v1/GetPrimaryInfoByNpi";
-        if ($npi) {
-            $params = ['npi' => $npi];
-            $url = $url . '?' . http_build_query($params);
-        }
-
-        $returnData = ConnectorApi::getData($url);
-        return $returnData;
-    }
-
     public static function getPrimaryInfos($npi)
     {
         $api_server = ConnectorApi::getServerInfo();
@@ -253,6 +240,39 @@ class ConnectorApi
 
         $returnData = ConnectorApi::getData($url);
         return $returnData;
+    }
+
+    /** GET api/Customer/v1/PrimaryRoutes/{primaryId}: the primary's routes and what DORN has on each. Reads DORN, so it can be slow. */
+    public static function getPrimaryRoutes(string $primaryId)
+    {
+        return ConnectorApi::getData(ConnectorApi::getServerInfo() . ConnectorApi::primaryRoutesPath($primaryId));
+    }
+
+    /** POST api/Customer/v1/PrimaryRoutes/{primaryId}/Update: push the saved primary to each of its routes on DORN. */
+    public static function updatePrimaryRoutes(string $primaryId)
+    {
+        return ConnectorApi::postData(ConnectorApi::getServerInfo() . ConnectorApi::primaryRoutesUpdatePath($primaryId), new \stdClass());
+    }
+
+    /** DELETE api/Customer/v1/PrimaryInfo/{primaryId}: refused while any route uses the primary. */
+    public static function deletePrimaryInfo(string $primaryId)
+    {
+        return ConnectorApi::deleteData(ConnectorApi::getServerInfo() . ConnectorApi::primaryInfoPath($primaryId));
+    }
+
+    public static function primaryRoutesPath(string $primaryId): string
+    {
+        return "/api/Customer/v1/PrimaryRoutes/" . ConnectorApi::pathSegment($primaryId);
+    }
+
+    public static function primaryRoutesUpdatePath(string $primaryId): string
+    {
+        return ConnectorApi::primaryRoutesPath($primaryId) . "/Update";
+    }
+
+    public static function primaryInfoPath(string $primaryId): string
+    {
+        return "/api/Customer/v1/PrimaryInfo/" . ConnectorApi::pathSegment($primaryId);
     }
 
     /**
@@ -391,6 +411,36 @@ class ConnectorApi
         $response = new ApiResponseViewModel();
         $response->isSuccess = false;
         $response->responseMessage = "Error Posting Data!";
+        return $response;
+    }
+
+    public static function deleteData($url)
+    {
+        $headers = ConnectorApi::buildHeader();
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'DELETE');
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        ConnectorApi::setTimeouts($ch);
+        $result = curl_exec($ch);
+        $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = ($result === false) ? curl_error($ch) : '';
+        curl_close($ch);
+        if ($result !== false && ($httpcode == 200 || $httpcode == 400)) {
+            $decoded = json_decode($result);
+            if (is_object($decoded)) {
+                return $decoded;
+            }
+        }
+        if ($result === false) {
+            error_log('DORN API cURL error (DELETE ' . strtok($url, '?') . '): ' . $curlErr);
+        } else {
+            error_log('DORN API error: HTTP ' . $httpcode . ' from DELETE ' . strtok($url, '?'));
+        }
+        $response = new ApiResponseViewModel();
+        $response->isSuccess = false;
+        $response->responseMessage = "Error Deleting Data!";
         return $response;
     }
 

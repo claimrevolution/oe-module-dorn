@@ -42,4 +42,14 @@ final class ConnectorApiQueryTest extends TestCase
         self::assertSame('3f2b8c1e-0000-4000-8000-000000000001', ConnectorApi::pathSegment('3f2b8c1e-0000-4000-8000-000000000001'));
         self::assertSame('a%2Fb%3Fc%23d%20e', ConnectorApi::pathSegment('a/b?c#d e'));
     }
+
+    public function testPrimaryPathsEncodeTheId(): void
+    {
+        self::assertSame('/api/Customer/v1/PrimaryRoutes/a%2Fb%3Fc', ConnectorApi::primaryRoutesPath('a/b?c'));
+        self::assertSame(
+            '/api/Customer/v1/PrimaryRoutes/08be1147-0000-0000-0000-000000000001/Update',
+            ConnectorApi::primaryRoutesUpdatePath('08be1147-0000-0000-0000-000000000001')
+        );
+        self::assertSame('/api/Customer/v1/PrimaryInfo/a%23b', ConnectorApi::primaryInfoPath('a#b'));
+    }
 }
