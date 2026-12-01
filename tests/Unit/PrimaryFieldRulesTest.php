@@ -50,6 +50,7 @@ final class PrimaryFieldRulesTest extends TestCase
         yield 'phone twelve digits starting with 1' => ['primaryPhone', '1-1918-555-1234', 'phone'];
         yield 'phone extension' => ['primaryPhone', '918-555-1234 x12', 'phone'];
         yield 'phone slashes' => ['primaryPhone', '918/555/1234', 'phone'];
+        yield 'phone with a non-leading plus' => ['primaryPhone', '1 +608 210 5276', 'phone'];
         yield 'email blank' => ['primaryEmail', '', 'email'];
         yield 'email no domain dot' => ['primaryEmail', 'desk@clinic', 'email'];
         yield 'email space' => ['primaryEmail', 'front desk@clinic.com', 'email'];

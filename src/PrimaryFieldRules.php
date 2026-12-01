@@ -34,7 +34,7 @@ final class PrimaryFieldRules
         'nameRequired' => 'Enter the name.',
         'nameLength' => 'The name can be at most 100 characters.',
         'nameChars' => 'The name can use only letters, digits, spaces, dashes, dots, ampersands and underscores.',
-        'phone' => 'The phone needs 10 digits. Spaces, dashes, dots, parentheses, plus signs and a leading 1 are dropped.',
+        'phone' => 'The phone needs 10 digits. Spaces, dashes, dots and parentheses are dropped, along with a leading + and a leading 1.',
         'email' => 'Enter a valid email address: letters, digits, dots and dashes, with no spaces.',
         'emailLength' => 'The email can be at most 255 characters.',
         'address1' => 'Enter address 1.',
@@ -53,8 +53,9 @@ final class PrimaryFieldRules
     private const STATE = '/^[A-Z]{2}$/';
     // PrimarySaveRules' ZIP: 5 digits, or 5+4 with or without the dash.
     private const ZIP = '/^([0-9]{5})(?:-?([0-9]{4}))?$/';
-    // PrimarySaveRules drops only these from a phone (so "+1 (608) 210-5276" works); any other character makes it fail.
-    private const PHONE_FORMATTING = '/[\s\-().+]/u';
+    // PrimarySaveRules strips a leading + and any of these from a phone (so "+1 (608) 210-5276" works, but
+    // "1 +608 210 5276" doesn't); any other character, or a + that isn't leading, makes it fail.
+    private const PHONE_FORMATTING = '/^\+|[\s\-\(\)\.]/u';
 
     private const TEXT_FIELDS = [
         'npi', 'primaryName', 'primaryPhone', 'primaryEmail', 'primaryAddress1',
@@ -149,8 +150,8 @@ final class PrimaryFieldRules
     }
 
     /**
-     * The phone's 10 digits once spaces, dashes, dots, parentheses and plus signs are dropped and an 11-digit
-     * number starting with 1 loses the 1; null when that doesn't leave exactly 10 digits.
+     * The phone's 10 digits once a leading + and any spaces, dashes, dots and parentheses are dropped and
+     * an 11-digit number starting with 1 loses the 1; null when that doesn't leave exactly 10 digits.
      */
     private static function phoneDigits(string $phone): ?string
     {

@@ -56,14 +56,15 @@
     var ADDRESS_FORBIDDEN = /[{}<>\[\]]/;
     var STATE = /^[A-Za-z]{2}$/;
     var ZIP = /^[0-9]{5}(-?[0-9]{4})?$/;
-    var PHONE_FORMATTING = /[\s\-().+]/g;
+    // PrimaryFieldRules::PHONE_FORMATTING: strip a leading + and any of these; a + that isn't leading fails.
+    var PHONE_FORMATTING = /^\+|[\s\-().]/g;
 
     // Characters, not UTF-16 units, as PHP's mb_strlen counts them.
     function length(text) {
         return Array.from(text).length;
     }
 
-    // PrimaryFieldRules::phoneDigits: drop spaces, dashes, dots, parentheses and plus signs, then a
+    // PrimaryFieldRules::phoneDigits: drop a leading +, spaces, dashes, dots and parentheses, then a
     // leading 1 of an 11-digit number; 10 digits must be left.
     function phoneIsValid(phone) {
         var stripped = phone.replace(PHONE_FORMATTING, '');
