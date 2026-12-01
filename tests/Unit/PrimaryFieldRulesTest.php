@@ -50,7 +50,6 @@ final class PrimaryFieldRulesTest extends TestCase
         yield 'phone twelve digits starting with 1' => ['primaryPhone', '1-1918-555-1234', 'phone'];
         yield 'phone extension' => ['primaryPhone', '918-555-1234 x12', 'phone'];
         yield 'phone slashes' => ['primaryPhone', '918/555/1234', 'phone'];
-        yield 'phone plus' => ['primaryPhone', '+1 918 555 1234', 'phone'];
         yield 'email blank' => ['primaryEmail', '', 'email'];
         yield 'email no domain dot' => ['primaryEmail', 'desk@clinic', 'email'];
         yield 'email space' => ['primaryEmail', 'front desk@clinic.com', 'email'];
@@ -101,6 +100,8 @@ final class PrimaryFieldRulesTest extends TestCase
         yield 'dotted phone' => ['primaryPhone', '918.555.1234'];
         yield 'phone with a leading 1' => ['primaryPhone', '1 (918) 555-1234'];
         yield 'phone of 11 digits starting with 1' => ['primaryPhone', '19185551234'];
+        yield 'phone with +1' => ['primaryPhone', '+1 918 555 1234'];
+        yield 'phone with +1 and parentheses' => ['primaryPhone', '+1 (608) 210-5276'];
         yield 'zip plus four' => ['primaryZipCode', '74103-1234'];
         yield 'zip of nine digits' => ['primaryZipCode', '741031234'];
         yield 'lower-case state' => ['primaryState', 'ok'];
@@ -181,6 +182,16 @@ final class PrimaryFieldRulesTest extends TestCase
         PrimaryFieldRules::normalize($primary);
 
         self::assertSame('9185551234', $primary->primaryPhone);
+    }
+
+    public function testNormalizeDropsAPhonesLeadingPlusOne(): void
+    {
+        $primary = self::valid();
+        $primary->primaryPhone = '+1 (608) 210-5276';
+
+        PrimaryFieldRules::normalize($primary);
+
+        self::assertSame('6082105276', $primary->primaryPhone);
     }
 
     /** @return iterable<string, array{string, string}> */
