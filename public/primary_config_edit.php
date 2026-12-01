@@ -41,7 +41,7 @@ if (!empty($_POST)) {
         $npi = $_POST["form_npi"] ?? "";
         $saveOk = is_object($response) && !empty($response->isSuccess);
         if ($saveOk) {
-            echo "<span class='alert alert-success mx-3'>" . xlt("Primary information saved successfully") . "</span>";
+            echo "<div class='alert alert-success m-3' role='status'>" . xlt("Primary information saved successfully") . "</div>";
         } else {
             // Keep the user's submitted values so they can fix the flagged field
             // and resubmit, instead of losing everything they typed.
@@ -49,7 +49,7 @@ if (!empty($_POST)) {
             $errMsg = (is_object($response) && !empty($response->responseMessage))
                 ? $response->responseMessage
                 : xlt("an unknown error occurred");
-            echo "<span class='alert alert-danger mx-3'>" . xlt("Error saving primary information:") . " " . text($errMsg) . "</span>";
+            echo "<div class='alert alert-danger m-3' role='alert'>" . xlt("The primary wasn't saved.") . " " . text($errMsg) . "</div>";
         }
     }
 } else {
