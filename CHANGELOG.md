@@ -24,6 +24,26 @@ Changes:
   linked yet (403) leaves the environment unknown: no banner, nothing blocked.
   Existing routes are marked DORN test. The new columns and table are added on
   the first page load if the module's SQL isn't re-run.
+- **Configure Primary rebuilt** as one page, with the primaries on the left and
+  the selected one on the right. It needs the Labs API from 2026-12 (route
+  counts, `PrimaryRoutes`, route update and primary delete).
+  - **The list:** every primary on the account is listed on open, with its NPI,
+    route count, and how many routes differ on DORN once known.
+  - **Adding:** **+ Add from OpenEMR** fills the form from a facility (billing
+    NPI) or a provider with an NPI. **Add blank** starts an empty form. An NPI
+    that already has a primary opens that primary instead.
+  - **Checks:** the NPI check digit (on add only), the name (no apostrophes or
+    commas), phone (10 digits, with a leading + or 1 dropped), email (no
+    underscores or +), state (2 letters, upper-cased as you type) and ZIP (5 or
+    5+4) are checked in the browser and before saving, and each failed field is
+    marked. The NPI can't be changed once saved.
+  - **Routes:** the selected primary's lab routes are compared with DORN's copy
+    of the route (name, phone, email, address). **Also update the N lab routes
+    on DORN** (ticked when any route differs) pushes the saved details to them
+    on save and lists each route as updated, skipped or refused with DORN's
+    reason.
+  - **Delete** is offered only while no lab route uses the primary.
+  - **Removed:** the popup editor (`primary_config_edit.php`) and the NPI search.
 - The **API URL** global is optional: blank uses the ClaimRev environment's
   DORN API (production for P, development's for S and D).
 - New `ZitadelAuth` (key-file parsing, RS256 assertion, JWT-bearer token request)
