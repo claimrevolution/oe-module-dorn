@@ -25,6 +25,11 @@ class ConnectorApi
     public const CONNECT_TIMEOUT_SECONDS = 10;
     /** Seconds to wait for a whole call. DORN itself gives up after 60s, so this leaves room for the proxy. */
     public const TOTAL_TIMEOUT_SECONDS = 90;
+    /**
+     * Seconds to wait for POST PrimaryRoutes/{id}/Update. The Labs API updates the primary's routes one at a time, a DORN GET and PUT
+     * each, and DORN may take up to 60s per call, so this call can run far longer than the others.
+     */
+    public const PRIMARY_ROUTES_UPDATE_TIMEOUT_SECONDS = 300;
 
     public static function searchOrderStatus($originalOrderNumber, $primaryId, $startDateTime, $endDateTime)
     {
@@ -251,7 +256,11 @@ class ConnectorApi
     /** POST api/Customer/v1/PrimaryRoutes/{primaryId}/Update: push the saved primary to each of its routes on DORN. */
     public static function updatePrimaryRoutes(string $primaryId)
     {
-        return ConnectorApi::postData(ConnectorApi::getServerInfo() . ConnectorApi::primaryRoutesUpdatePath($primaryId), new \stdClass());
+        return ConnectorApi::postData(
+            ConnectorApi::getServerInfo() . ConnectorApi::primaryRoutesUpdatePath($primaryId),
+            new \stdClass(),
+            self::PRIMARY_ROUTES_UPDATE_TIMEOUT_SECONDS
+        );
     }
 
     /** DELETE api/Customer/v1/PrimaryInfo/{primaryId}: refused while any route uses the primary. */
@@ -327,10 +336,20 @@ class ConnectorApi
     }
 
     /** Connect and total timeouts for a DORN API call, so a hung call can't hang the page. */
-    private static function setTimeouts($ch): void
+    private static function setTimeouts($ch, int $totalSeconds = self::TOTAL_TIMEOUT_SECONDS): void
     {
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, self::CONNECT_TIMEOUT_SECONDS);
-        curl_setopt($ch, CURLOPT_TIMEOUT, self::TOTAL_TIMEOUT_SECONDS);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $totalSeconds);
+    }
+
+    /** The failed-call response, marked timedOut when cURL gave up waiting (the Labs API may still have done the work). */
+    public static function failureResponse(string $message, int $curlErrno): ApiResponseViewModel
+    {
+        $response = new ApiResponseViewModel();
+        $response->isSuccess = false;
+        $response->responseMessage = $message;
+        $response->timedOut = $curlErrno === CURLE_OPERATION_TIMEDOUT;
+        return $response;
     }
 
     public static function getData($url)
@@ -385,7 +404,8 @@ class ConnectorApi
         return $response;
     }
 
-    public static function postData($url, $sendData)
+    /** @param int|null $totalTimeoutSeconds null for TOTAL_TIMEOUT_SECONDS */
+    public static function postData($url, $sendData, ?int $totalTimeoutSeconds = null)
     {
         $headers = ConnectorApi::buildHeader();
         $payload = json_encode($sendData, JSON_UNESCAPED_SLASHES);
@@ -395,10 +415,11 @@ class ConnectorApi
         curl_setopt($ch, CURLOPT_POST, 1);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        ConnectorApi::setTimeouts($ch);
+        ConnectorApi::setTimeouts($ch, $totalTimeoutSeconds ?? self::TOTAL_TIMEOUT_SECONDS);
         $result = curl_exec($ch);
         $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = ($result === false) ? curl_error($ch) : '';
+        $curlErrno = ($result === false) ? curl_errno($ch) : 0;
         curl_close($ch);
         if ($result !== false && ($httpcode == 200 || $httpcode == 400)) {
             return json_decode($result);
@@ -408,10 +429,7 @@ class ConnectorApi
         } else {
             error_log('DORN API error: HTTP ' . $httpcode . ' from POST ' . strtok($url, '?'));
         }
-        $response = new ApiResponseViewModel();
-        $response->isSuccess = false;
-        $response->responseMessage = "Error Posting Data!";
-        return $response;
+        return ConnectorApi::failureResponse("Error Posting Data!", $curlErrno);
     }
 
     public static function deleteData($url)

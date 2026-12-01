@@ -52,4 +52,24 @@ final class ConnectorApiQueryTest extends TestCase
         );
         self::assertSame('/api/Customer/v1/PrimaryInfo/a%23b', ConnectorApi::primaryInfoPath('a#b'));
     }
+
+    public function testThePrimaryRouteUpdateWaitsLongerThanOtherCalls(): void
+    {
+        // The Labs API updates the routes one at a time, a DORN GET and PUT each, and DORN may take 60 s per call.
+        self::assertGreaterThanOrEqual(300, ConnectorApi::PRIMARY_ROUTES_UPDATE_TIMEOUT_SECONDS);
+        self::assertSame(90, ConnectorApi::TOTAL_TIMEOUT_SECONDS);
+    }
+
+    public function testAFailedCallSaysWhetherItTimedOut(): void
+    {
+        $timedOut = ConnectorApi::failureResponse('Error Posting Data!', CURLE_OPERATION_TIMEDOUT);
+        $refused = ConnectorApi::failureResponse('Error Posting Data!', CURLE_COULDNT_CONNECT);
+        $httpError = ConnectorApi::failureResponse('Error Posting Data!', 0);
+
+        self::assertFalse($timedOut->isSuccess);
+        self::assertSame('Error Posting Data!', $timedOut->responseMessage);
+        self::assertTrue($timedOut->timedOut);
+        self::assertFalse($refused->timedOut);
+        self::assertFalse($httpError->timedOut);
+    }
 }

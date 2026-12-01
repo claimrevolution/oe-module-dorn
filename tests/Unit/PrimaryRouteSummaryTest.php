@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenEMR\Modules\Dorn\Tests\Unit;
 
+use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\models\PrimaryRoutesResponse;
 use OpenEMR\Modules\Dorn\models\PrimaryRoutesUpdateResponse;
 use OpenEMR\Modules\Dorn\models\PrimaryRouteView;
@@ -130,5 +131,14 @@ final class PrimaryRouteSummaryTest extends TestCase
         self::assertFalse($response->isSuccess);
         self::assertSame('Error Posting Data!', $response->responseMessage);
         self::assertSame([], $response->results);
+        self::assertFalse($response->timedOut);
+    }
+
+    public function testATimedOutUpdateCallIsMarked(): void
+    {
+        $response = PrimaryRoutesUpdateResponse::fromApi(ConnectorApi::failureResponse('Error Posting Data!', CURLE_OPERATION_TIMEDOUT));
+
+        self::assertFalse($response->isSuccess);
+        self::assertTrue($response->timedOut);
     }
 }

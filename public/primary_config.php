@@ -74,7 +74,9 @@ if ($isPost) {
                 $keepNpi = (string) $form->npi;
                 if (!$isNew && $wantsUpdate) {
                     $updateResponse = PrimaryRoutesUpdateResponse::fromApi(ConnectorApi::updatePrimaryRoutes((string) $form->primaryId));
-                    if (!$updateResponse->isSuccess) {
+                    if ($updateResponse->timedOut) {
+                        $alerts[] = ['level' => 'warning', 'text' => xl("The primary was saved, but the lab service took too long to answer while updating its lab routes on DORN. Some or all of the routes may still have been updated: reload the page to see the routes table.")];
+                    } elseif (!$updateResponse->isSuccess) {
                         $alerts[] = ['level' => 'danger', 'text' => xl("The primary was saved, but its lab routes on DORN weren't updated.") . ' '
                             . ($updateResponse->responseMessage !== '' ? $updateResponse->responseMessage : $noReason)];
                     } else {

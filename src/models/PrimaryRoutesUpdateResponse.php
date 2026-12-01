@@ -19,6 +19,8 @@ final class PrimaryRoutesUpdateResponse
 {
     public bool $isSuccess = false;
     public string $responseMessage = '';
+    /** The module stopped waiting for the Labs API, which may still have updated some or all of the routes. */
+    public bool $timedOut = false;
     /** @var array<int, PrimaryRouteUpdateResult> */
     public array $results = [];
 
@@ -31,6 +33,7 @@ final class PrimaryRoutesUpdateResponse
         }
         $response->isSuccess = !empty($decoded->isSuccess);
         $response->responseMessage = (string) ($decoded->responseMessage ?? '');
+        $response->timedOut = !empty($decoded->timedOut);
         $results = $decoded->results ?? [];
         foreach (is_iterable($results) ? $results : [] as $row) {
             if (is_object($row)) {
