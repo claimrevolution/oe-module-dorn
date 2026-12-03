@@ -12,8 +12,11 @@
 
 require_once __DIR__ . "/../../../../globals.php";
 
+use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\ConnectorApi;
+use OpenEMR\Modules\Dorn\Webhook\ReadyItems;
+use OpenEMR\Modules\Dorn\ZitadelKeyStore;
 
 $tab = "home";
 
@@ -27,6 +30,11 @@ $supportEmail = (isset($contactInfo['supportEmail']) && is_string($contactInfo['
     ? $contactInfo['supportEmail'] : 'support@claimrev.com';
 $salesEmail = (isset($contactInfo['salesEmail']) && is_string($contactInfo['salesEmail']) && $contactInfo['salesEmail'] !== '')
     ? $contactInfo['salesEmail'] : 'info@claimrev.com';
+
+// What is waiting, from the Labs API; nothing is shown when it can't say (no key yet, an older Labs API).
+$ready = ZitadelKeyStore::getKeyInfo() !== null ? ConnectorApi::getReadyItems() : ReadyItems::unavailable();
+$readyCounts = $ready->counts();
+$isAdmin = AclMain::aclCheckCore('admin', 'users');
 
 // ACL is covered by the menu item
 ?>
@@ -49,6 +57,29 @@ $salesEmail = (isset($contactInfo['salesEmail']) && is_string($contactInfo['sale
             <h3><?php echo xlt("DORN Configuration"); ?></h3>
         </div>
     </div>
+    <?php if ($ready->available) { ?>
+    <div class="row">
+        <div class="col">
+            <div class="card mb-3">
+                <div class="card-body">
+                    <h5 class="card-title"><?php echo xlt("Waiting for you"); ?></h5>
+                    <ul class="mb-0">
+                        <li>
+                            <a href="results.php"><?php echo xlt("Results ready"); ?></a>: <?php echo text((string) $readyCounts['results']); ?>
+                            <?php if ($readyCounts['abnormal'] > 0) { ?>
+                                (<?php echo text((string) $readyCounts['abnormal']); ?> <?php echo xlt("with abnormal flags"); ?>)
+                            <?php } ?>
+                        </li>
+                        <li><a href="orders.php"><?php echo xlt("Orders updated in the last 24 hours"); ?></a>: <?php echo text((string) $readyCounts['orders']); ?></li>
+                        <?php if ($isAdmin) { ?>
+                            <li><a href="lab_setup.php"><?php echo xlt("New compendiums"); ?></a>: <?php echo text((string) $readyCounts['compendiums']); ?></li>
+                        <?php } ?>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+    <?php } ?>
     <div class="row">
         <div class="col">
             <?php

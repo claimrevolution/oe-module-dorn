@@ -19,7 +19,9 @@ use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Modules\Dorn\DornEnvironmentService;
+use OpenEMR\Modules\Dorn\DornSettings;
 use OpenEMR\Modules\Dorn\LabCompendiumInstall;
+use OpenEMR\Modules\Dorn\Webhook\WebhookGuid;
 
 if (!AclMain::aclCheckCore('admin', 'users')) {
     AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: Compendium Install", xl("Compendium Install"));
@@ -88,6 +90,8 @@ if ($environmentMismatch !== null) {
     flush();
     $installed = LabCompendiumInstall::install($labGuid);
     if ($installed) {
+        // The flag a compendium push left; ReadyItems drops the lab by itself once the Labs API has the install date.
+        DornSettings::delete(DornSettings::COMPENDIUM_AVAILABLE_PREFIX . (WebhookGuid::normalize($labGuid) ?? strtolower($labGuid)));
         echo "</ul><div>" . xlt('Compendium Install Complete') . "</div></div>";
         // Close only after a clean install; on an error the dialog stays open so the message can be read.
         echo "<script>

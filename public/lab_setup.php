@@ -20,6 +20,12 @@ use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\DisplayHelper;
+use OpenEMR\Common\Database\QueryUtils;
+use OpenEMR\Modules\Dorn\DornSchema;
+use OpenEMR\Modules\Dorn\DornSettings;
+use OpenEMR\Modules\Dorn\Webhook\WebhookGuid;
+use OpenEMR\Modules\Dorn\Webhook\ReadyItems;
+use OpenEMR\Modules\Dorn\ZitadelKeyStore;
 
 //this is needed along with setupHeader() to get the pop up to appear
 
@@ -27,6 +33,22 @@ $tab = "lab setup";
 if (!AclMain::aclCheckCore('admin', 'users')) {
     AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: DORN Lab Setup", xl("DORN Lab Setup"));
 }
+
+// "New compendium available": the Labs API's list when it answers, else the flags compendium pushes left here.
+$ready = ZitadelKeyStore::getKeyInfo() !== null ? ConnectorApi::getReadyItems() : ReadyItems::unavailable();
+$labNames = [];
+try {
+    $routes = QueryUtils::fetchRecords(
+        "SELECT lab_guid, lab_name FROM `mod_dorn_routes`" . (DornSchema::ensure() ? " WHERE retired_at IS NULL" : "")
+    );
+    foreach ($routes as $route) {
+        $labNames[(string) $route['lab_guid']] = (string) ($route['lab_name'] ?? '');
+    }
+} catch (\Throwable $e) {
+    error_log('DORN Lab Setup: could not read the routes: ' . $e->getMessage());
+}
+$newCompendiums = $ready->newCompendiums(DornSettings::withPrefix(DornSettings::COMPENDIUM_AVAILABLE_PREFIX), $labNames);
+$newCompendiumGuids = array_column($newCompendiums, 'labGuid');
 
 $datas = [];
 $apiErrors = [];
@@ -182,6 +204,26 @@ if (!empty($_POST)) {
             <h3><?php echo xlt("DORN - Lab Search and Setup"); ?></h3>
         </div>
     </div>
+    <?php if ($newCompendiums !== []) { ?>
+    <div class="row">
+        <div class="col">
+            <div class="alert alert-info mt-2" role="alert">
+                <strong><?php echo xlt("New compendium available"); ?></strong>
+                <ul class="mb-0 mt-1">
+                    <?php foreach ($newCompendiums as $compendium) { ?>
+                        <li class="mb-1">
+                            <?php echo text($compendium['labName'] !== '' ? $compendium['labName'] : $compendium['labGuid']); ?>
+                            <?php if ($compendium['availableUtc'] !== '') { ?>
+                                <span class="small text-muted">(<?php echo xlt("since"); ?> <?php echo text(gmdate('Y-m-d H:i', (int) strtotime($compendium['availableUtc']))); ?> UTC)</span>
+                            <?php } ?>
+                            <button type="button" class="btn btn-primary btn-sm ml-2" onclick="installCompendiumClick(<?php echo attr_js($compendium['labGuid']); ?>)"><?php echo xlt('Install Compendium'); ?></button>
+                        </li>
+                    <?php } ?>
+                </ul>
+            </div>
+        </div>
+    </div>
+    <?php } ?>
     <div class="row">
         <div class="col">
             <form method="post" action="lab_setup.php">
@@ -299,7 +341,12 @@ if (!empty($_POST)) {
                                         <td scope="row"><?php echo text($data->city); ?></td>
                                         <td scope="row"><?php echo text($data->state); ?></td>
                                         <td scope="row"><?php echo text($data->zipCode); ?></td>
-                                        <td scope="row"><?php echo text(substr((string) $data->lastCompendiumUpdateDate, 0, 10)); ?></td>
+                                        <td scope="row">
+                                            <?php echo text(substr((string) $data->lastCompendiumUpdateDate, 0, 10)); ?>
+                                            <?php if (in_array(WebhookGuid::normalize($data->labGuid ?? null), $newCompendiumGuids, true)) { ?>
+                                                <span class="badge badge-info"><?php echo xlt("New compendium available"); ?></span>
+                                            <?php } ?>
+                                        </td>
                                         <td scope="row"><?php echo text($data->compendiumDownloadDateTime); ?></td>
                                         <td scope="row"><?php echo text($data->numberOfActiveRoutes); ?></td>
                                         <td scope="row"><?php echo xlt(DisplayHelper::yesNo($data->isEulaRequired ?? false)); ?></td>
