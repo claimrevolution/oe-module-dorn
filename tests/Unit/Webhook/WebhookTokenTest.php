@@ -95,9 +95,10 @@ final class WebhookTokenTest extends TestCase
     public static function refusedTimes(): iterable
     {
         yield 'expired' => [['iat' => self::NOW - 200, 'exp' => self::NOW - 80], 'expired'];
-        yield 'exp too far ahead' => [['iat' => self::NOW + 65, 'exp' => self::NOW + 185], 'exp too far ahead'];
-        // The lifetime is strict: exp is never more than 120 s after now, whatever the clock skew.
-        yield 'exp 121 s ahead' => [['iat' => self::NOW + 1, 'exp' => self::NOW + 121], 'exp too far ahead'];
+        // The Labs API's shape (exp = iat + 120) from a clock more than 60 s ahead.
+        yield 'issued over 60 s ahead' => [['iat' => self::NOW + 61, 'exp' => self::NOW + 181], 'issued in the future'];
+        // The lifetime is strict: exp - iat is never more than 120 s, whatever the clock skew.
+        yield 'lifetime 121 s' => [['iat' => self::NOW, 'exp' => self::NOW + 121], 'lifetime over 120 seconds'];
         yield 'issued in the future' => [['iat' => self::NOW + 61, 'exp' => self::NOW + 120], 'issued in the future'];
         yield 'lifetime over 120 s' => [['iat' => self::NOW - 100, 'exp' => self::NOW + 100], 'lifetime over 120 seconds'];
         yield 'exp equal to iat' => [['iat' => self::NOW, 'exp' => self::NOW], 'lifetime over 120 seconds'];
@@ -117,7 +118,9 @@ final class WebhookTokenTest extends TestCase
     public function testTimesWithinTheClockSkewPass(): void
     {
         self::assertNull(self::check(PushTokens::mint(['iat' => self::NOW - 150, 'exp' => self::NOW - 30])));
-        self::assertNull(self::check(PushTokens::mint(['iat' => self::NOW + 55, 'exp' => self::NOW + 120])));
+        // A Labs API clock a little ahead: iat is truncated to seconds, so even sub-second drift looks like this.
+        self::assertNull(self::check(PushTokens::mint(['iat' => self::NOW + 3, 'exp' => self::NOW + 123])));
+        self::assertNull(self::check(PushTokens::mint(['iat' => self::NOW + 60, 'exp' => self::NOW + 180])));
     }
 
     /** @return iterable<string, array{mixed}> */

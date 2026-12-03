@@ -8,9 +8,10 @@
  *  - alg exactly HS256 (none and every other algorithm are refused), and no crit header;
  *  - the signature, compared in constant time;
  *  - iss "labs-api", and aud exactly the URL this site registered;
- *  - exp and iat present as integers; exp - iat at most 120 s, and exp at most 120 s after now (no skew: the lifetime is
- *    strict); 60 s of clock skew only for "expired" (exp may be up to 60 s past) and for "not valid yet" (iat and nbf may be
- *    up to 60 s ahead);
+ *  - exp and iat present as integers; exp - iat between 1 and 120 s (strict, no skew); 60 s of clock skew only for "expired"
+ *    (exp may be up to 60 s past) and for "not valid yet" (iat and nbf may be up to 60 s ahead). There is no separate limit
+ *    on exp ahead of now: with exp = iat + 120 it would refuse every token from a clock even a second ahead, and the
+ *    lifetime and iat checks already keep exp within 180 s of now;
  *  - a jti not seen in the last 10 minutes. It is recorded only after every other check passed, so a forged token can't fill
  *    the store or use up a real jti.
  *
@@ -87,9 +88,6 @@ final class WebhookToken
         }
         if ($exp <= $now - self::CLOCK_SKEW_SECONDS) {
             return 'expired';
-        }
-        if ($exp > $now + self::MAX_LIFETIME_SECONDS) {
-            return 'exp too far ahead';
         }
         if ($iat > $now + self::CLOCK_SKEW_SECONDS) {
             return 'issued in the future';
