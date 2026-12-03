@@ -141,7 +141,7 @@ class ReceiveHl7Results
                 $returnValue->isSuccess = false;
                 return $returnValue;
             }
-            ConnectorApi::sendAck($returnValue->resultsGuid, true, ['']);
+            ConnectorApi::sendAck($returnValue->resultsGuid, true, NackMessages::staffRejection(''));
             return $returnValue;
         }
         if (!$this->matchLab($hl7, $send_account, $recv_account, $lab_app, $lab_npi)) {
@@ -158,9 +158,10 @@ class ReceiveHl7Results
         $dryRun = ResultsAckPolicy::afterDryRun($tmp);
         if ($dryRun === ResultsAckPolicy::REJECT) {
             // The HL7 itself is malformed: reject it back to the lab.
-            // ErrorMessages is a list of strings, so send the messages themselves, not an array of them.
+            // ErrorMessages is a list of strings, so send the messages themselves, not an array of them. Each is labelled
+            // "parse:" so the Labs API sends DORN code 1001.
             $parseErrors = ResultsAckPolicy::messages($tmp);
-            ConnectorApi::sendAck($returnValue->resultsGuid, true, $parseErrors);
+            ConnectorApi::sendAck($returnValue->resultsGuid, true, NackMessages::parseErrors($parseErrors));
             $returnValue->message = xl('The results could not be parsed, so they were not imported and were rejected back to the lab') . ': '
                 . implode('; ', $parseErrors);
             $returnValue->isSuccess = false;
