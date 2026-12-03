@@ -44,6 +44,33 @@ Changes:
     reason.
   - **Delete** is offered only while no lab route uses the primary.
   - **Removed:** the popup editor (`primary_config_edit.php`) and the NPI search.
+- **Notifications (webhook).** The Labs API can tell OpenEMR as soon as a result,
+  an order update or a new compendium is ready. It needs the Labs API from 2026-12
+  (`api/Customer/v1/Webhook`, `ReadyItems`).
+  - **Turning it on:** an admin turns it on from the new **Notifications** card on
+    the Setup tab. The address is suggested from the site's address and must be
+    https and reachable from the internet. The Labs API returns a secret once; it
+    is stored encrypted like the ZITADEL key, then a test ping must reach
+    `public/notify.php`. **Send Test** and **Turn Off** are on the same card.
+  - **notify.php** needs no OpenEMR login. It accepts only a POST with a valid
+    HS256 token for this site's address, never one seen in the last 10 minutes.
+  - **Results:** they are imported into the chart automatically (the default) or
+    only announced with a message ("Only notify me", on the same card). Order
+    updates set the order to Routed, and a lab's rejection raises a message.
+    Compendiums are never installed automatically.
+  - **What is waiting** is shown on the Results tab (a "Results ready" list with
+    the import state), on Lab Setup ("New compendium available" with its Install
+    button) and on Home (counts).
+  - **A background service** (`DORN_Results`, every 5 minutes) finishes
+    notifications and, with automatic import on, imports ready results even
+    without notifications, as long as OpenEMR background services run. Enabling
+    the module turns it on, and disabling the module turns it off.
+  - **Reject Results** now asks for a reason, which is sent to the lab. Rejections
+    and parse errors are labelled (`rejected:`, `parse:`), so DORN gets coded
+    messages.
+  - The compendium install date is sent in UTC.
+  - New tables: `mod_dorn_inbox` and `mod_dorn_webhook_jti`. They are added on the
+    first page load if the module's SQL isn't re-run.
 - The **API URL** global is optional: blank uses the ClaimRev environment's
   DORN API (production for P, development's for S and D).
 - New `ZitadelAuth` (key-file parsing, RS256 assertion, JWT-bearer token request)

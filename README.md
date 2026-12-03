@@ -74,6 +74,29 @@ older API, or a key not yet linked), nothing is blocked and no banner shows.
 The DORN API maps the service user to your DORN account. If the Setup tab says
 the service user is *not linked*, ask ClaimRev to link it.
 
+### Notifications (webhook)
+
+With notifications on, the Labs API POSTs to
+`https://<site>/interface/modules/custom_modules/oe-module-dorn/public/notify.php?site=<site id>`
+whenever a result, an order update or a compendium is ready. Turn them on from
+the **Notifications** card on the Setup tab.
+
+- The address must be https and reachable from the internet. A site behind a
+  firewall leaves notifications off and still gets everything: Retrieve Results
+  on the Results tab, or the background service below.
+- The web server must pass the `Authorization` header to PHP. With Apache and
+  PHP-FPM that means `CGIPassAuth On` (or a rewrite that sets
+  `HTTP_AUTHORIZATION`). Without it, every notification is refused with 401, and
+  the card's Send Test says so.
+- `notify.php` answers before it imports when PHP-FPM is used
+  (`fastcgi_finish_request`). Otherwise the background service imports within
+  5 minutes.
+- **Background service:** `DORN_Results` runs every 5 minutes from OpenEMR's
+  background services (while someone is logged in, or from cron with
+  `php library/ajax/execute_background_services.php <site>`). With
+  "Automatically import results into the chart" on, it also imports ready
+  results without notifications.
+
 ## Development
 
     composer install
