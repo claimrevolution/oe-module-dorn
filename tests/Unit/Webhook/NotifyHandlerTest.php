@@ -108,4 +108,22 @@ final class NotifyHandlerTest extends TestCase
     {
         self::assertSame($expected, NotifyHandler::authorizationHeader($server, $headers));
     }
+
+    public function testTheBodyIsReadOnlyAfterTheMethodAndTokenPass(): void
+    {
+        $reads = 0;
+        $reader = function () use (&$reads): string {
+            $reads++;
+            return self::RESULT;
+        };
+
+        self::assertSame(405, self::handler()->handle('GET', 'Bearer ' . PushTokens::mint(), $reader, self::NOW)->status);
+        $badToken = 'Bearer ' . PushTokens::mint(secret: PushTokens::OTHER_SECRET);
+        self::assertSame(401, self::handler()->handle('POST', $badToken, $reader, self::NOW)->status);
+        self::assertSame(0, $reads);
+
+        $outcome = self::handler()->handle('POST', 'Bearer ' . PushTokens::mint(), $reader, self::NOW);
+        self::assertSame(204, $outcome->status);
+        self::assertSame(1, $reads);
+    }
 }

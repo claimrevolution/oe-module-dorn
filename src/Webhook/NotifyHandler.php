@@ -32,7 +32,11 @@ final class NotifyHandler
     ) {
     }
 
-    public function handle(string $method, string $authorization, string $body, int $now): NotifyOutcome
+    /**
+     * @param string|\Closure(): string $body the body, or a reader for it; a reader is called only once the method and the
+     *        token have passed, so notify.php reads nothing an unauthenticated caller sent
+     */
+    public function handle(string $method, string $authorization, string|\Closure $body, int $now): NotifyOutcome
     {
         if (strtoupper($method) !== 'POST') {
             return NotifyOutcome::refused(405, 'not a POST');
@@ -41,7 +45,7 @@ final class NotifyHandler
         if ($problem !== null) {
             return NotifyOutcome::refused(401, $problem);
         }
-        $push = WebhookPush::parse($body);
+        $push = WebhookPush::parse(is_string($body) ? $body : $body());
         return $push === null ? NotifyOutcome::refused(400, 'not a push body') : NotifyOutcome::accepted($push);
     }
 
