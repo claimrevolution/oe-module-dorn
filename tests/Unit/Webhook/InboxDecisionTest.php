@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenEMR\Modules\Dorn\Tests\Unit\Webhook;
+
+use OpenEMR\Modules\Dorn\Webhook\InboxDecision;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class InboxDecisionTest extends TestCase
+{
+    private const GUID = '6f9619ff-8b86-d011-b42d-00c04fc964ff';
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function pushes(): iterable
+    {
+        yield 'result, auto-import' => ['result', 'auto', InboxDecision::IMPORT];
+        yield 'result, only notify' => ['result', 'notify', InboxDecision::MARK_READY];
+        yield 'order status, auto-import' => ['orderstatus', 'auto', InboxDecision::UPDATE_ORDER];
+        yield 'order status, only notify' => ['orderstatus', 'notify', InboxDecision::UPDATE_ORDER];
+        yield 'compendium, auto-import' => ['compendium', 'auto', InboxDecision::FLAG_COMPENDIUM];
+        yield 'compendium, only notify' => ['compendium', 'notify', InboxDecision::FLAG_COMPENDIUM];
+        yield 'ping, auto-import' => ['ping', 'auto', InboxDecision::NOTHING];
+        yield 'ping, only notify' => ['ping', 'notify', InboxDecision::NOTHING];
+        yield 'unknown' => ['lab', 'auto', InboxDecision::NOTHING];
+    }
+
+    #[DataProvider('pushes')]
+    public function testForPush(string $type, string $mode, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::forPush($type, $mode));
+    }
+
+    /** @return iterable<string, array{?string, string}> */
+    public static function modes(): iterable
+    {
+        yield 'never set' => [null, InboxDecision::MODE_AUTO];
+        yield 'blank' => ['', InboxDecision::MODE_AUTO];
+        yield 'auto' => ['auto', InboxDecision::MODE_AUTO];
+        yield 'notify' => ['notify', InboxDecision::MODE_NOTIFY];
+        yield 'notify in capitals' => ['NOTIFY', InboxDecision::MODE_AUTO];
+        yield 'anything else' => ['manual', InboxDecision::MODE_AUTO];
+    }
+
+    #[DataProvider('modes')]
+    public function testMode(?string $stored, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::mode($stored));
+    }
+
+    /** @return iterable<string, array{list<array{success: bool, fetchFailed: bool}>, int, string}> */
+    public static function resultOutcomes(): iterable
+    {
+        $filed = ['success' => true, 'fetchFailed' => false];
+        $notFetched = ['success' => false, 'fetchFailed' => true];
+        $notFiled = ['success' => false, 'fetchFailed' => false];
+
+        yield 'filed' => [[$filed], 1, InboxDecision::DONE];
+        yield 'split, both filed' => [[$filed, $filed], 1, InboxDecision::DONE];
+        yield 'nothing came back, first try' => [[], 1, InboxDecision::RETRY];
+        yield 'fetch failed, first try' => [[$notFetched], 1, InboxDecision::RETRY];
+        yield 'fetch failed, second try' => [[$notFetched], 2, InboxDecision::RETRY];
+        yield 'fetch failed, third try' => [[$notFetched], 3, InboxDecision::FAILED];
+        yield 'not filed' => [[$notFiled], 1, InboxDecision::FAILED];
+        yield 'split, one filed and one not fetched' => [[$filed, $notFetched], 1, InboxDecision::FAILED];
+    }
+
+    /** @param list<array{success: bool, fetchFailed: bool}> $parts */
+    #[DataProvider('resultOutcomes')]
+    public function testResultOutcome(array $parts, int $attempts, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::resultOutcome($parts, $attempts));
+    }
+
+    /** @return iterable<string, array{int, string}> */
+    public static function errors(): iterable
+    {
+        yield 'first try' => [1, InboxDecision::RETRY];
+        yield 'second try' => [2, InboxDecision::RETRY];
+        yield 'third try' => [3, InboxDecision::FAILED];
+    }
+
+    #[DataProvider('errors')]
+    public function testAfterError(int $attempts, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::afterError($attempts));
+    }
+
+    public function testRetryDelay(): void
+    {
+        self::assertSame([5, 10], [InboxDecision::retryDelayMinutes(1), InboxDecision::retryDelayMinutes(2)]);
+    }
+
+    public function testOnlyResultsAreDeduplicated(): void
+    {
+        self::assertSame('result:' . self::GUID, InboxDecision::dedupeKey('result', self::GUID));
+        self::assertNull(InboxDecision::dedupeKey('orderstatus', self::GUID));
+        self::assertNull(InboxDecision::dedupeKey('compendium', self::GUID));
+    }
+
+    /** @return iterable<string, array{?array{state: string, lastError: string, importing: bool}, string, string}> */
+    public static function readyLabels(): iterable
+    {
+        yield 'not tried, auto-import' => [null, 'auto', 'Waiting for automatic import'];
+        yield 'not tried, only notify' => [null, 'notify', 'Waiting for you to retrieve'];
+        yield 'being imported' => [['state' => 'pending', 'lastError' => '', 'importing' => true], 'auto', 'Importing now'];
+        yield 'failed' => [['state' => 'failed', 'lastError' => 'Procedure order not found: 12', 'importing' => false], 'auto', 'Automatic import failed'];
+        yield 'waiting for a retry' => [['state' => 'pending', 'lastError' => 'No results found', 'importing' => false], 'auto', 'Will try again shortly'];
+        yield 'imported' => [['state' => 'done', 'lastError' => '', 'importing' => false], 'auto', 'Imported'];
+        yield 'marked ready' => [['state' => 'ready', 'lastError' => '', 'importing' => false], 'notify', 'Waiting for you to retrieve'];
+    }
+
+    /** @param array{state: string, lastError: string, importing: bool}|null $inbox */
+    #[DataProvider('readyLabels')]
+    public function testReadyLabel(?array $inbox, string $mode, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::readyLabel($inbox, $mode));
+    }
+}
