@@ -46,46 +46,83 @@ final class DornInbox
         );
     }
 
-    /** @return list<int> pending rows that are due and not held by another run, oldest first */
+    /**
+     * @return list<int> pending rows that are due, not held by another run and with tries left, oldest first. A row whose
+     * last run died on its last try (its claim token still set) is included once more, so it is finished as failed.
+     */
     public static function dueIds(int $limit): array
     {
         $rows = QueryUtils::fetchRecords(
             "SELECT id FROM `mod_dorn_inbox` WHERE state = ? AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) "
-            . "AND (claimed_until IS NULL OR claimed_until < NOW()) ORDER BY id LIMIT " . max(1, $limit),
-            [InboxDecision::STATE_PENDING]
+            . "AND (claimed_until IS NULL OR claimed_until < NOW()) AND (attempts < ? OR claim_token IS NOT NULL) "
+            . "ORDER BY id LIMIT " . max(1, $limit),
+            [InboxDecision::STATE_PENDING, InboxDecision::MAX_ATTEMPTS]
         );
         return array_map(fn(array $row): int => (int) $row['id'], $rows);
     }
 
-    /** @return array<string, mixed>|null the row, when this process now holds it for LEASE_MINUTES */
+    /**
+     * Takes the row for LEASE_MINUTES and counts the try now, so a run that dies still used it up.
+     *
+     * The row is read first and the UPDATE only matches it unchanged (same attempts and claim token), so two runs can't both
+     * take it, and what was read says whether the previous run died holding it: its claim token was never cleared by finish()
+     * or retry(). That comes back as 'interrupted'.
+     *
+     * @return array<string, mixed>|null the row (attempts counting this try, claim_token, interrupted), or null when another
+     *                                   run holds it or it isn't due
+     */
     public static function claim(int $id): ?array
     {
+        $due = "state = ? AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) AND (claimed_until IS NULL OR claimed_until < NOW())";
+        $before = QueryUtils::querySingleRow(
+            "SELECT attempts, claim_token FROM `mod_dorn_inbox` WHERE id = ? AND " . $due . " AND (attempts < ? OR claim_token IS NOT NULL)",
+            [$id, InboxDecision::STATE_PENDING, InboxDecision::MAX_ATTEMPTS]
+        );
+        if (!is_array($before)) {
+            return null;
+        }
+        $previousToken = $before['claim_token'] ?? null;
         $token = bin2hex(random_bytes(16));
         QueryUtils::sqlStatementThrowException(
-            "UPDATE `mod_dorn_inbox` SET claim_token = ?, claimed_until = DATE_ADD(NOW(), INTERVAL " . self::LEASE_MINUTES . " MINUTE) "
-            . "WHERE id = ? AND state = ? AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) "
-            . "AND (claimed_until IS NULL OR claimed_until < NOW())",
-            [$token, $id, InboxDecision::STATE_PENDING]
+            "UPDATE `mod_dorn_inbox` SET attempts = attempts + 1, claim_token = ?, "
+            . "claimed_until = DATE_ADD(NOW(), INTERVAL " . self::LEASE_MINUTES . " MINUTE) "
+            . "WHERE id = ? AND " . $due . " AND attempts = ? AND claim_token <=> ?",
+            [$token, $id, InboxDecision::STATE_PENDING, (int) $before['attempts'], $previousToken]
         );
         $row = QueryUtils::querySingleRow("SELECT * FROM `mod_dorn_inbox` WHERE id = ? AND claim_token = ?", [$id, $token]);
-        return is_array($row) ? $row : null;
+        if (!is_array($row)) {
+            return null;
+        }
+        $row['interrupted'] = $previousToken !== null && $previousToken !== '';
+        return $row;
     }
 
-    public static function finish(int $id, string $state, ?string $error): void
+    /** Only the run holding $token can finish the row, so a run whose lease ran out can't overwrite a later run's work. */
+    public static function finish(int $id, string $token, string $state, ?string $error): void
     {
         QueryUtils::sqlStatementThrowException(
-            "UPDATE `mod_dorn_inbox` SET state = ?, last_error = ?, attempts = attempts + 1, handled_at = NOW(), "
-            . "next_attempt_at = NULL, claim_token = NULL, claimed_until = NULL WHERE id = ?",
-            [$state, self::cut($error), $id]
+            "UPDATE `mod_dorn_inbox` SET state = ?, last_error = ?, handled_at = NOW(), "
+            . "next_attempt_at = NULL, claim_token = NULL, claimed_until = NULL WHERE id = ? AND claim_token = ?",
+            [$state, self::cut($error), $id, $token]
         );
     }
 
-    public static function retry(int $id, string $error, int $delayMinutes): void
+    public static function retry(int $id, string $token, string $error, int $delayMinutes): void
     {
         QueryUtils::sqlStatementThrowException(
-            "UPDATE `mod_dorn_inbox` SET last_error = ?, attempts = attempts + 1, next_attempt_at = DATE_ADD(NOW(), INTERVAL ? MINUTE), "
-            . "claim_token = NULL, claimed_until = NULL WHERE id = ?",
-            [self::cut($error), max(1, $delayMinutes), $id]
+            "UPDATE `mod_dorn_inbox` SET last_error = ?, next_attempt_at = DATE_ADD(NOW(), INTERVAL ? MINUTE), "
+            . "claim_token = NULL, claimed_until = NULL WHERE id = ? AND claim_token = ?",
+            [self::cut($error), max(1, $delayMinutes), $id, $token]
+        );
+    }
+
+    /** Keeps the lease while a long import (a split result) is still going. */
+    public static function renew(int $id, string $token): void
+    {
+        QueryUtils::sqlStatementThrowException(
+            "UPDATE `mod_dorn_inbox` SET claimed_until = DATE_ADD(NOW(), INTERVAL " . self::LEASE_MINUTES . " MINUTE) "
+            . "WHERE id = ? AND claim_token = ?",
+            [$id, $token]
         );
     }
 

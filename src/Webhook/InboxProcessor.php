@@ -7,6 +7,9 @@
  * The mode is WebhookSettings::importMode(): until an admin has turned notifications on or saved an import mode, it is
  * "only notify", so nothing is imported automatically before then.
  *
+ * A result is never filed twice: an import that threw, or whose run died holding the row, is failed with a notice rather
+ * than tried again, since part of it may be in the chart. Only "nothing came back from the Labs API" retries an import.
+ *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
  * @author    Brad Sharp <brad.sharp@claimrev.com>
@@ -26,39 +29,64 @@ use OpenEMR\Modules\Dorn\ReceiveHl7Results;
 
 final class InboxProcessor
 {
+    /** Raised when an import may have filed part of a result: a person has to look before it is retrieved again. */
+    public const INTERRUPTED_NOTICE = "An automatic import of a lab result was interrupted; check the patient's chart before retrieving it again.";
+
     public function processId(int $id): void
     {
         $row = DornInbox::claim($id);
         if ($row === null) {
             return;
         }
-        $attempts = (int) $row['attempts'] + 1;
+        $token = (string) $row['claim_token'];
+        // claim() has counted this try.
+        $attempts = (int) $row['attempts'];
+        $type = (string) $row['type'];
+
+        $onClaim = InboxDecision::onClaim($type, !empty($row['interrupted']), $attempts);
+        if ($onClaim === InboxDecision::INTERRUPTED) {
+            DornInbox::finish($id, $token, InboxDecision::STATE_FAILED, 'The previous automatic import stopped before it finished.');
+            DornNotices::raise(0, xl(self::INTERRUPTED_NOTICE));
+            return;
+        }
+        if ($onClaim === InboxDecision::FAILED) {
+            $lastError = trim((string) ($row['last_error'] ?? ''));
+            DornInbox::finish($id, $token, InboxDecision::STATE_FAILED, $lastError !== '' ? $lastError : 'Stopped before it finished, on its last try.');
+            return;
+        }
+
+        $action = InboxDecision::forPush($type, WebhookSettings::importMode());
         try {
-            match (InboxDecision::forPush((string) $row['type'], WebhookSettings::importMode())) {
-                InboxDecision::IMPORT => $this->importResult($id, (string) $row['guid'], $attempts),
-                InboxDecision::MARK_READY => $this->markReady($id),
-                InboxDecision::UPDATE_ORDER => $this->updateOrder($id, (string) $row['guid'], (string) ($row['order_number'] ?? ''), $attempts),
-                InboxDecision::FLAG_COMPENDIUM => $this->flagCompendium($id, (string) $row['guid']),
-                default => DornInbox::finish($id, InboxDecision::STATE_DONE, null),
+            match ($action) {
+                InboxDecision::IMPORT => $this->importResult($id, $token, (string) $row['guid'], $attempts),
+                InboxDecision::MARK_READY => $this->markReady($id, $token),
+                InboxDecision::UPDATE_ORDER => $this->updateOrder($id, $token, (string) $row['guid'], (string) ($row['order_number'] ?? ''), $attempts),
+                InboxDecision::FLAG_COMPENDIUM => $this->flagCompendium($id, $token, (string) $row['guid']),
+                default => DornInbox::finish($id, $token, InboxDecision::STATE_DONE, null),
             };
         } catch (\Throwable $e) {
             error_log('DORN module: inbox row ' . $id . ' failed: ' . $e->getMessage());
-            if (InboxDecision::afterError($attempts) === InboxDecision::RETRY) {
-                DornInbox::retry($id, $e->getMessage(), InboxDecision::retryDelayMinutes($attempts));
-            } else {
-                DornInbox::finish($id, InboxDecision::STATE_FAILED, $e->getMessage());
+            if (InboxDecision::afterException($action, $attempts) === InboxDecision::RETRY) {
+                DornInbox::retry($id, $token, $e->getMessage(), InboxDecision::retryDelayMinutes($attempts));
+                return;
+            }
+            DornInbox::finish($id, $token, InboxDecision::STATE_FAILED, $e->getMessage());
+            if ($action === InboxDecision::IMPORT) {
+                DornNotices::raise(0, xl(self::INTERRUPTED_NOTICE));
             }
         }
     }
 
     /**
      * Auto-import: the same path as Retrieve Results, which acks only once the result is filed. There is no login here, so it
-     * runs as the notice user (the admin who turned notifications on, else admin): they own the documents it files.
+     * runs as the notice user (the admin who turned notifications on, else admin): they own the documents it files. The lease
+     * is renewed before each part of a split result.
      */
-    private function importResult(int $id, string $resultGuid, int $attempts): void
+    private function importResult(int $id, string $token, string $resultGuid, int $attempts): void
     {
         $models = (new ReceiveHl7Results())
             ->runAs(WebhookSettings::noticeUserId(), WebhookSettings::noticeUser())
+            ->beforeEachPart(fn() => DornInbox::renew($id, $token))
             ->receiveResults($resultGuid, false);
         $parts = [];
         $messages = [];
@@ -71,47 +99,57 @@ final class InboxProcessor
         $message = implode('; ', $messages);
         $outcome = InboxDecision::resultOutcome($parts, $attempts);
         if ($outcome === InboxDecision::DONE) {
-            DornInbox::finish($id, InboxDecision::STATE_DONE, null);
+            DornInbox::finish($id, $token, InboxDecision::STATE_DONE, null);
             return;
         }
         if ($outcome === InboxDecision::RETRY) {
-            DornInbox::retry($id, $message, InboxDecision::retryDelayMinutes($attempts));
+            DornInbox::retry($id, $token, $message, InboxDecision::retryDelayMinutes($attempts));
             return;
         }
-        DornInbox::finish($id, InboxDecision::STATE_FAILED, $message);
+        DornInbox::finish($id, $token, InboxDecision::STATE_FAILED, $message);
         DornNotices::raise(0, xl('DORN lab results could not be imported automatically. They are still pending at the lab: open DORN Lab Integration > Results, fix the problem and click Retrieve Results.')
             . ($message !== '' ? ' ' . $message : ''));
     }
 
     /** "Only notify me". */
-    private function markReady(int $id): void
+    private function markReady(int $id, string $token): void
     {
-        DornInbox::finish($id, InboxDecision::STATE_READY, null);
+        DornInbox::finish($id, $token, InboxDecision::STATE_READY, null);
         DornNotices::raise(0, xl('New DORN lab results are ready. Open DORN Lab Integration > Results to review and import them.'));
     }
 
-    private function updateOrder(int $id, string $orderGuid, string $orderNumber, int $attempts): void
+    private function updateOrder(int $id, string $token, string $orderGuid, string $orderNumber, int $attempts): void
     {
-        // The order number is OpenEMR's procedure_order_id; only an order sent to a DORN lab is touched.
-        $order = ctype_digit($orderNumber) ? QueryUtils::querySingleRow(
-            "SELECT po.procedure_order_id, po.patient_id, po.order_status FROM procedure_order po "
-            . "INNER JOIN mod_dorn_routes r ON r.ppid = po.lab_id WHERE po.procedure_order_id = ? LIMIT 1",
+        // The order number is OpenEMR's procedure_order_id. Only an order sent to a DORN lab is touched, and only by a status
+        // from the lab of a route whose ppid is the order's lab_id.
+        $orderRows = ctype_digit($orderNumber) ? QueryUtils::fetchRecords(
+            "SELECT po.procedure_order_id, po.patient_id, po.order_status, r.lab_guid FROM procedure_order po "
+            . "INNER JOIN mod_dorn_routes r ON r.ppid = po.lab_id WHERE po.procedure_order_id = ?",
             [(int) $orderNumber]
-        ) : null;
-        if (!is_array($order)) {
-            DornInbox::finish($id, InboxDecision::STATE_DONE, 'No DORN order ' . $orderNumber . ' in this OpenEMR.');
+        ) : [];
+        if ($orderRows === []) {
+            DornInbox::finish($id, $token, InboxDecision::STATE_DONE, 'No DORN order ' . $orderNumber . ' in this OpenEMR.');
             return;
         }
+        $order = $orderRows[0];
+        $routeLabGuids = array_map(fn(array $route): string => (string) ($route['lab_guid'] ?? ''), $orderRows);
 
-        $split = DisplayHelper::splitErrorRows(ConnectorApi::searchOrderStatus($orderNumber, '', '', ''));
-        $status = self::matchingStatus($split['rows'], $orderGuid);
-        if ($status === null) {
-            $error = $split['errors'] !== [] ? implode('; ', $split['errors']) : 'The Labs API returned no status for order ' . $orderNumber . '.';
+        $response = ConnectorApi::searchOrderStatus($orderNumber, '', '', '');
+        $split = DisplayHelper::splitErrorRows($response);
+        $fetchFailed = $response === '' || $response === null || $response === false
+            || ($split['rows'] === [] && $split['errors'] !== []);
+        if ($fetchFailed) {
+            $error = $split['errors'] !== [] ? implode('; ', $split['errors']) : 'The Labs API could not be reached for order ' . $orderNumber . '.';
             if (InboxDecision::afterError($attempts) === InboxDecision::RETRY) {
-                DornInbox::retry($id, $error, InboxDecision::retryDelayMinutes($attempts));
+                DornInbox::retry($id, $token, $error, InboxDecision::retryDelayMinutes($attempts));
             } else {
-                DornInbox::finish($id, InboxDecision::STATE_FAILED, $error);
+                DornInbox::finish($id, $token, InboxDecision::STATE_FAILED, $error);
             }
+            return;
+        }
+        $status = OrderStatusMap::pickStatus($split['rows'], $orderGuid, $routeLabGuids);
+        if ($status === null) {
+            DornInbox::finish($id, $token, InboxDecision::STATE_DONE, 'The Labs API has no status for this order from its lab; nothing was changed.');
             return;
         }
 
@@ -129,33 +167,13 @@ final class InboxProcessor
                     . trim((string) ($status->orderStatusLong ?? '') . ' ' . (string) ($status->orderStatusDescrption ?? ''))
             );
         }
-        DornInbox::finish($id, InboxDecision::STATE_DONE, null);
+        DornInbox::finish($id, $token, InboxDecision::STATE_DONE, null);
     }
 
     /** Never installs: Lab Setup shows "New compendium available" and staff click Install. */
-    private function flagCompendium(int $id, string $labGuid): void
+    private function flagCompendium(int $id, string $token, string $labGuid): void
     {
         DornSettings::set(DornSettings::COMPENDIUM_AVAILABLE_PREFIX . $labGuid, gmdate('Y-m-d H:i:s'));
-        DornInbox::finish($id, InboxDecision::STATE_DONE, null);
-    }
-
-    /**
-     * The status row for the pushed order guid, else the first one SearchOrderStatus returned for the order number.
-     *
-     * @param array<int, mixed> $rows
-     */
-    private static function matchingStatus(array $rows, string $orderGuid): ?object
-    {
-        $first = null;
-        foreach ($rows as $row) {
-            if (!is_object($row)) {
-                continue;
-            }
-            if (WebhookGuid::normalize($row->orderGuid ?? null) === $orderGuid) {
-                return $row;
-            }
-            $first ??= $row;
-        }
-        return $first;
+        DornInbox::finish($id, $token, InboxDecision::STATE_DONE, null);
     }
 }

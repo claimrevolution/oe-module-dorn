@@ -39,6 +39,9 @@ final class InboxDecision
     public const DONE = 'done';
     public const RETRY = 'retry';
     public const FAILED = 'failed';
+    /** onClaim(): go ahead, or the result's previous run died part way. */
+    public const PROCEED = 'proceed';
+    public const INTERRUPTED = 'interrupted';
 
     /** mod_dorn_inbox.state. */
     public const STATE_PENDING = 'pending';
@@ -91,6 +94,30 @@ final class InboxDecision
     public static function afterError(int $attempts): string
     {
         return $attempts < self::MAX_ATTEMPTS ? self::RETRY : self::FAILED;
+    }
+
+    /**
+     * Just after DornInbox::claim(). A result whose last run died while holding it (its lease ran out unfinished) may be partly
+     * filed, so it is never imported again: INTERRUPTED (failed, with a notice). Other types are safe to redo, within
+     * MAX_ATTEMPTS; a row that died on its last try is FAILED.
+     *
+     * @param int $attempts tries made, counting this one (claim() counts it)
+     */
+    public static function onClaim(string $type, bool $interrupted, int $attempts): string
+    {
+        if ($interrupted && $type === WebhookPush::TYPE_RESULT) {
+            return self::INTERRUPTED;
+        }
+        return $attempts > self::MAX_ATTEMPTS ? self::FAILED : self::PROCEED;
+    }
+
+    /**
+     * After an exception while handling a row. An import that threw may have filed part of the result, so it is FAILED, never
+     * tried again; only "nothing came back" (resultOutcome) retries an import. Everything else retries as afterError().
+     */
+    public static function afterException(string $action, int $attempts): string
+    {
+        return $action === self::IMPORT ? self::FAILED : self::afterError($attempts);
     }
 
     /** Minutes until the next try: 5 after the first, 10 after the second. */

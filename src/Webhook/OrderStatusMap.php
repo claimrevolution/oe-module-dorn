@@ -41,4 +41,27 @@ final class OrderStatusMap
         }
         return ['status' => null, 'rejected' => false];
     }
+
+    /**
+     * The SearchOrderStatus row an order status push is about. With the pushed order guid, only that guid's row; without one
+     * (a sweep row DORN gave no guid), the first row. Either way the row's lab must be one of the order's DORN routes' labs, so
+     * another lab's order that happens to share the number is never used.
+     *
+     * @param array<int, mixed> $rows SearchOrderStatus rows (OrderStatusViewModel)
+     * @param list<string> $routeLabGuids mod_dorn_routes.lab_guid of the routes whose ppid is the order's lab_id
+     */
+    public static function pickStatus(array $rows, string $orderGuid, array $routeLabGuids): ?object
+    {
+        $labs = array_filter(array_map(fn($guid): ?string => WebhookGuid::normalize($guid), $routeLabGuids));
+        $wanted = WebhookGuid::normalize($orderGuid);
+        foreach ($rows as $row) {
+            if (!is_object($row) || !in_array(WebhookGuid::normalize($row->labGuid ?? null), $labs, true)) {
+                continue;
+            }
+            if ($wanted === null || WebhookGuid::normalize($row->orderGuid ?? null) === $wanted) {
+                return $row;
+            }
+        }
+        return null;
+    }
 }

@@ -117,4 +117,37 @@ final class InboxDecisionTest extends TestCase
     {
         self::assertSame($expected, InboxDecision::readyLabel($inbox, $mode));
     }
+    /** @return iterable<string, array{string, bool, int, string}> */
+    public static function claims(): iterable
+    {
+        yield "result, first claim" => ["result", false, 1, InboxDecision::PROCEED];
+        yield "result, after a retry" => ["result", false, 2, InboxDecision::PROCEED];
+        yield "result, the last run died while importing" => ["result", true, 2, InboxDecision::INTERRUPTED];
+        yield "result, died on its last try" => ["result", true, 4, InboxDecision::INTERRUPTED];
+        yield "order status, the last run died" => ["orderstatus", true, 2, InboxDecision::PROCEED];
+        yield "order status, died on its last try" => ["orderstatus", true, 4, InboxDecision::FAILED];
+        yield "compendium, the last run died" => ["compendium", true, 3, InboxDecision::PROCEED];
+    }
+
+    #[DataProvider("claims")]
+    public function testOnClaim(string $type, bool $interrupted, int $attempts, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::onClaim($type, $interrupted, $attempts));
+    }
+
+    /** @return iterable<string, array{string, int, string}> */
+    public static function exceptions(): iterable
+    {
+        yield "an import, first try" => [InboxDecision::IMPORT, 1, InboxDecision::FAILED];
+        yield "an order update, first try" => [InboxDecision::UPDATE_ORDER, 1, InboxDecision::RETRY];
+        yield "an order update, last try" => [InboxDecision::UPDATE_ORDER, 3, InboxDecision::FAILED];
+        yield "a compendium flag, first try" => [InboxDecision::FLAG_COMPENDIUM, 1, InboxDecision::RETRY];
+        yield "marking a result ready, first try" => [InboxDecision::MARK_READY, 1, InboxDecision::RETRY];
+    }
+
+    #[DataProvider("exceptions")]
+    public function testAfterException(string $action, int $attempts, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::afterException($action, $attempts));
+    }
 }

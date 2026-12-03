@@ -26,6 +26,8 @@ class ReceiveHl7Results
     /** Set by runAs(): the user automatic imports (notify.php, the background service) act as, since they have no session. */
     private int $runAsUserId = 0;
     private string $runAsUsername = '';
+    /** Set by beforeEachPart(): run before each part of a (possibly split) result is filed. */
+    private ?\Closure $beforePart = null;
 
     /**
      * Import as this user instead of the session's: documents filed are owned by $userId, and notices and audit events name
@@ -35,6 +37,13 @@ class ReceiveHl7Results
     {
         $this->runAsUserId = max(0, $userId);
         $this->runAsUsername = trim($username);
+        return $this;
+    }
+
+    /** Calls $callback before each part is filed; the inbox uses it to keep its lease through a long split result. */
+    public function beforeEachPart(callable $callback): self
+    {
+        $this->beforePart = \Closure::fromCallable($callback);
         return $this;
     }
 
@@ -70,6 +79,9 @@ class ReceiveHl7Results
                 $rtv->message = (string) ($result->responseMessage ?? '') ?: xl('The lab service reported an error.');
                 $responseModels[] = $rtv;
                 continue;
+            }
+            if ($this->beforePart !== null) {
+                ($this->beforePart)();
             }
             $receiveResultsResponseModel = $this->receiveSingleResults($result, $rejectResult);
             $responseModels[] = $receiveResultsResponseModel; // Add each response model to the array
