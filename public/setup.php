@@ -18,13 +18,19 @@ require_once __DIR__ . "/../../../../globals.php";
 use OpenEMR\Common\Acl\AccessDeniedHelper;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Core\Header;
+use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Modules\Dorn\Bootstrap;
 use OpenEMR\Modules\Dorn\Compat\KernelCompat;
+use OpenEMR\Modules\Dorn\Compat\SessionCompat;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Modules\Dorn\DornAuthenticationException;
 use OpenEMR\Modules\Dorn\DornEnvironment;
 use OpenEMR\Modules\Dorn\DornEnvironmentService;
+use OpenEMR\Modules\Dorn\Webhook\InboxDecision;
+use OpenEMR\Modules\Dorn\Webhook\WebhookSettings;
+use OpenEMR\Modules\Dorn\Webhook\WebhookStatus;
+use OpenEMR\Modules\Dorn\Webhook\WebhookUrl;
 use OpenEMR\Modules\Dorn\ZitadelKeyStore;
 
 $tab = "setup";
@@ -67,9 +73,55 @@ $testConnection = function () use (&$actionMessage, &$errorMessage, &$environmen
     }
 };
 
+/** Asks the Labs API to ping notify.php with the stored secret; only a 2xx turns the webhook on. */
+$testNotifications = function () use (&$actionMessage, &$errorMessage): void {
+    $test = ConnectorApi::testWebhook();
+    if (is_object($test) && !empty($test->isSuccess)) {
+        $actionMessage = xlt("Notifications are on. The Labs API reached this OpenEMR and will tell it about new results, order updates and compendiums.");
+        return;
+    }
+    $reason = is_object($test) ? trim((string) ($test->responseMessage ?? '')) : '';
+    $errorMessage = xlt("The Labs API could not reach this OpenEMR, so notifications are not on.")
+        . ($reason !== '' ? ' ' . text($reason) : '') . ' ' . xlt(WebhookStatus::UNREACHABLE_HELP);
+};
+
 if (!empty($_POST)) {
     CsrfHelper::checkCsrfInput(INPUT_POST, dieOnFail: true);
-    if (isset($_POST['saveZitadelKey'])) {
+    if (isset($_POST['turnOnNotifications'])) {
+        $url = trim((string) ($_POST['webhookUrl'] ?? ''));
+        $problem = WebhookUrl::problem($url);
+        if ($problem !== null) {
+            $errorMessage = xlt("Notifications were not turned on.") . ' ' . xlt($problem);
+        } else {
+            $registration = ConnectorApi::registerWebhook($url);
+            $secret = is_object($registration) && !empty($registration->isSuccess) ? ($registration->secret ?? null) : null;
+            if (!is_string($secret) || $secret === '') {
+                $reason = is_object($registration) ? trim((string) ($registration->responseMessage ?? '')) : '';
+                $errorMessage = xlt("Notifications were not turned on.") . ($reason !== '' ? ' ' . text($reason) : '')
+                    . ' ' . xlt(WebhookStatus::UNREACHABLE_HELP);
+            } else {
+                // Push tokens carry the URL exactly as the Labs API stored it, so keep that one, not what was typed.
+                $registeredUrl = trim((string) ($registration->url ?? ''));
+                WebhookSettings::saveRegistration($registeredUrl !== '' ? $registeredUrl : $url, $secret);
+                WebhookSettings::setNoticeUser((string) SessionCompat::get('authUser', ''));
+                $testNotifications();
+            }
+        }
+    } elseif (isset($_POST['testNotifications'])) {
+        $testNotifications();
+    } elseif (isset($_POST['turnOffNotifications'])) {
+        $off = ConnectorApi::deleteWebhook();
+        // Forget the secret whatever the Labs API said: notify.php then refuses every push.
+        WebhookSettings::clearSecret();
+        if (is_object($off) && !empty($off->isSuccess)) {
+            $actionMessage = xlt("Notifications are off. Results still arrive when you retrieve them on the Results tab.");
+        } else {
+            $errorMessage = xlt("Notifications are off here, but the Labs API could not be told. It stops sending once this OpenEMR refuses its notifications.");
+        }
+    } elseif (isset($_POST['saveImportMode'])) {
+        WebhookSettings::setImportMode((string) ($_POST['importMode'] ?? ''));
+        $actionMessage = xlt("Saved.");
+    } elseif (isset($_POST['saveZitadelKey'])) {
         try {
             ZitadelKeyStore::saveKeyFile((string) ($_POST['zitadelKeyJson'] ?? ''));
             $testConnection();
@@ -109,6 +161,16 @@ $csrf = CsrfHelper::collectCsrfToken();
 $dornEnvironment = DornEnvironmentService::current();
 $setupEnvironment = DornEnvironmentService::setupEnvironment();
 $mismatchedSetup = DornEnvironmentService::mismatchedSetup();
+$hasWebhookSecret = WebhookSettings::hasSecret();
+$webhookStatus = $keyInfo !== null ? WebhookStatus::fromResponse(ConnectorApi::getWebhook(), $hasWebhookSecret) : null;
+$webhookUrl = WebhookSettings::url() ?? WebhookUrl::suggest(
+    (string) (OEGlobalsBag::getInstance()->get('site_addr_oath') ?? ''),
+    (string) ($_SERVER['HTTP_HOST'] ?? ''),
+    (string) (OEGlobalsBag::getInstance()->get('webroot') ?? ''),
+    (string) SessionCompat::get('site_id', 'default'),
+    basename(dirname(__DIR__))
+);
+$importMode = WebhookSettings::chosenImportMode();
 ?>
 <!DOCTYPE html>
 <html lang="">
@@ -213,6 +275,75 @@ $mismatchedSetup = DornEnvironmentService::mismatchedSetup();
                             <button type="submit" name="retireSetup" class="btn btn-danger btn-sm"><?php echo xlt(DornEnvironment::retireButtonLabel($mismatchedSetup)); ?></button>
                         </form>
                     <?php } ?>
+                </div>
+            </div>
+            <?php } ?>
+
+            <?php if ($webhookStatus !== null) { ?>
+            <div class="card mt-3">
+                <div class="card-header">
+                    <h5 class="mb-0"><?php echo xlt("Notifications"); ?></h5>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted"><?php echo xlt("With notifications on, the Labs API tells this OpenEMR as soon as a result, an order update or a new compendium is ready, instead of waiting for someone to look."); ?></p>
+                    <p class="mb-2"><?php echo xlt("Status"); ?>:
+                        <strong class="<?php echo attr($webhookStatus->cssClass()); ?>"><?php echo xlt($webhookStatus->label()); ?></strong>
+                    </p>
+                    <ul class="small mb-3">
+                        <?php if ($webhookStatus->url !== '') { ?>
+                            <li><?php echo xlt("Address"); ?>: <?php echo text($webhookStatus->url); ?></li>
+                        <?php } ?>
+                        <?php if ($webhookStatus->verifiedUtc !== '') { ?>
+                            <li><?php echo xlt("Last successful test (UTC)"); ?>: <?php echo text($webhookStatus->verifiedUtc); ?></li>
+                        <?php } ?>
+                        <?php if ($webhookStatus->lastPushUtc !== '') { ?>
+                            <li><?php echo xlt("Last notification (UTC)"); ?>: <?php echo text($webhookStatus->lastPushUtc); ?></li>
+                        <?php } ?>
+                        <?php if ($webhookStatus->failingSinceUtc !== '') { ?>
+                            <li><?php echo xlt("Failing since (UTC)"); ?>: <?php echo text($webhookStatus->failingSinceUtc); ?></li>
+                        <?php } ?>
+                        <?php if ($webhookStatus->lastError !== '') { ?>
+                            <li><?php echo xlt("Last error"); ?>: <?php echo text($webhookStatus->lastError); ?></li>
+                        <?php } ?>
+                        <li><?php echo xlt("Notices go to"); ?>: <?php echo text(WebhookSettings::noticeUser()); ?></li>
+                    </ul>
+                    <form method="post" action="setup.php">
+                        <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
+                        <div class="form-group">
+                            <label for="webhookUrl"><?php echo xlt("Address the Labs API sends notifications to"); ?></label>
+                            <input type="url" class="form-control" id="webhookUrl" name="webhookUrl" maxlength="500" required value="<?php echo attr($webhookUrl); ?>" />
+                            <small class="form-text text-muted"><?php echo xlt("Suggested from this site's address. It must start with https:// and be reachable from the internet."); ?></small>
+                        </div>
+                        <button type="submit" name="turnOnNotifications" class="btn btn-primary btn-sm"><?php echo $webhookStatus->isOn() ? xlt("Register Again") : xlt("Turn On Notifications"); ?></button>
+                    </form>
+                    <?php if ($hasWebhookSecret) { ?>
+                        <form method="post" action="setup.php" class="d-inline">
+                            <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
+                            <button type="submit" name="testNotifications" class="btn btn-secondary btn-sm mt-2"><?php echo xlt("Send Test"); ?></button>
+                        </form>
+                    <?php } ?>
+                    <?php if ($hasWebhookSecret || $webhookStatus->state !== WebhookStatus::OFF) { ?>
+                        <form method="post" action="setup.php" class="d-inline" onsubmit="return confirm(<?php echo attr(xlj("Turn notifications off? Results then arrive only when someone retrieves them, or from the background service.")); ?>);">
+                            <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
+                            <button type="submit" name="turnOffNotifications" class="btn btn-outline-danger btn-sm mt-2"><?php echo xlt("Turn Off"); ?></button>
+                        </form>
+                    <?php } ?>
+                    <p class="small text-muted mt-2 mb-0"><?php echo xlt(WebhookStatus::UNREACHABLE_HELP); ?></p>
+                    <hr />
+                    <form method="post" action="setup.php">
+                        <input type="hidden" name="csrf_token_form" value="<?php echo attr($csrf); ?>" />
+                        <p class="mb-1"><?php echo xlt("When results are ready"); ?>:</p>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="importMode" id="importModeAuto" value="<?php echo attr(InboxDecision::MODE_AUTO); ?>" <?php echo $importMode === InboxDecision::MODE_AUTO ? 'checked' : ''; ?> />
+                            <label class="form-check-label" for="importModeAuto"><?php echo xlt("Automatically import results into the chart"); ?></label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="importMode" id="importModeNotify" value="<?php echo attr(InboxDecision::MODE_NOTIFY); ?>" <?php echo $importMode === InboxDecision::MODE_NOTIFY ? 'checked' : ''; ?> />
+                            <label class="form-check-label" for="importModeNotify"><?php echo xlt("Only notify me"); ?></label>
+                        </div>
+                        <small class="form-text text-muted mb-2"><?php echo xlt("Automatic import also runs from OpenEMR's background services every 5 minutes, so it works without notifications as long as background services run."); ?></small>
+                        <button type="submit" name="saveImportMode" class="btn btn-secondary btn-sm"><?php echo xlt("Save"); ?></button>
+                    </form>
                 </div>
             </div>
             <?php } ?>
