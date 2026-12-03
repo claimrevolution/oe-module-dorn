@@ -19,6 +19,7 @@
     use OpenEMR\Modules\Dorn\CsrfHelper;
     use OpenEMR\Core\Header;
     use OpenEMR\Modules\Dorn\ReceiveHl7Results;
+    use OpenEMR\Modules\Dorn\Webhook\DornInbox;
 
 if (!empty($_GET)) {
     CsrfHelper::checkCsrfInput(INPUT_GET, dieOnFail: true);
@@ -39,9 +40,19 @@ if (empty($rejectResults)) {
     $rejectResults = false;
 }
 
-if ($resultsGuid) {
+$busy = false;
+if ($resultsGuid && DornInbox::isBeingImported((string) $resultsGuid)) {
+    // notify.php or the background service is importing it right now; a second import would file it twice.
+    $busy = true;
+} elseif ($resultsGuid) {
     $hl7Results = new ReceiveHl7Results();
     $response = $hl7Results->receiveResults($resultsGuid, $rejectResults);
+    $allFiled = is_array($response) && $response !== []
+        && !in_array(false, array_map(fn($model): bool => !empty($model->isSuccess), $response), true);
+    if ($allFiled) {
+        // Filed and acked: no push or background sweep imports it again.
+        DornInbox::markResultHandled((string) $resultsGuid);
+    }
 }
 
 ?>
@@ -53,7 +64,11 @@ if ($resultsGuid) {
     </head>
     <body>
     <?php
-    if (isset($response) && is_array($response)) {
+    if ($busy) {
+        echo '<div class="alert alert-info" role="alert">';
+        echo xlt('These results are being imported automatically right now. Check the Results tab again in a minute.');
+        echo '</div>';
+    } elseif (isset($response) && is_array($response)) {
         if (count($response) > 1) {
             echo '<div class="alert alert-info" role="alert">';
             echo xlt('Results are split.');
