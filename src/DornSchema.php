@@ -10,7 +10,9 @@
  *  - mod_dorn_routes.dorn_environment, the DORN environment a route was created in. Routes that
  *    existed before it are DORN test routes (DORN production was not offered before), so they
  *    are marked 'test';
- *  - mod_dorn_routes.retired_at, set when "Retire DORN ... setup" retires a route.
+ *  - mod_dorn_routes.retired_at, set when "Retire DORN ... setup" retires a route;
+ *  - mod_dorn_inbox, the pushes from the Labs API until they are handled (2.0.0 webhook);
+ *  - mod_dorn_webhook_jti, the push token ids seen in the last 10 minutes (replay protection).
  * The same statements are in table.sql for new installs.
  *
  * @package   OpenEMR
@@ -29,7 +31,7 @@ use OpenEMR\Common\Database\QueryUtils;
 final class DornSchema
 {
     /** Bump when ensure() learns a new change; installs at this version skip the checks. */
-    public const VERSION = 1;
+    public const VERSION = 2;
 
     public const SETTINGS_TABLE = 'mod_dorn_settings';
     public const ROUTES_TABLE = 'mod_dorn_routes';
@@ -38,6 +40,31 @@ final class DornSchema
         . "`setting_key` VARCHAR(64) NOT NULL PRIMARY KEY, "
         . "`setting_value` TEXT DEFAULT NULL, "
         . "`updated_at` DATETIME DEFAULT NULL"
+        . ") ENGINE=InnoDB";
+
+    public const CREATE_INBOX = "CREATE TABLE IF NOT EXISTS `mod_dorn_inbox` ("
+        . "`id` BIGINT(20) NOT NULL AUTO_INCREMENT PRIMARY KEY, "
+        . "`type` VARCHAR(20) NOT NULL, "
+        . "`guid` VARCHAR(36) NOT NULL, "
+        . "`order_number` VARCHAR(50) DEFAULT NULL, "
+        . "`dedupe_key` VARCHAR(64) DEFAULT NULL, "
+        . "`source` VARCHAR(10) NOT NULL DEFAULT 'push', "
+        . "`state` VARCHAR(20) NOT NULL DEFAULT 'pending', "
+        . "`attempts` INT NOT NULL DEFAULT 0, "
+        . "`next_attempt_at` DATETIME DEFAULT NULL, "
+        . "`claim_token` VARCHAR(32) DEFAULT NULL, "
+        . "`claimed_until` DATETIME DEFAULT NULL, "
+        . "`last_error` TEXT DEFAULT NULL, "
+        . "`received_at` DATETIME NOT NULL, "
+        . "`handled_at` DATETIME DEFAULT NULL, "
+        . "UNIQUE KEY `uq_mod_dorn_inbox_dedupe` (`dedupe_key`), "
+        . "KEY `ix_mod_dorn_inbox_due` (`state`, `next_attempt_at`)"
+        . ") ENGINE=InnoDB";
+
+    public const CREATE_JTI = "CREATE TABLE IF NOT EXISTS `mod_dorn_webhook_jti` ("
+        . "`jti` VARCHAR(64) NOT NULL PRIMARY KEY, "
+        . "`seen_at` DATETIME NOT NULL, "
+        . "KEY `ix_mod_dorn_webhook_jti_seen` (`seen_at`)"
         . ") ENGINE=InnoDB";
 
     private const SCHEMA_VERSION_KEY = 'schema_version';
@@ -70,6 +97,8 @@ final class DornSchema
             if (!self::hasColumn(self::ROUTES_TABLE, 'retired_at')) {
                 self::addColumn("ALTER TABLE `mod_dorn_routes` ADD COLUMN `retired_at` DATETIME DEFAULT NULL", 'retired_at');
             }
+            QueryUtils::sqlStatementThrowException(self::CREATE_INBOX);
+            QueryUtils::sqlStatementThrowException(self::CREATE_JTI);
             QueryUtils::sqlStatementThrowException(
                 "INSERT INTO `mod_dorn_settings` (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) "
                 . "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()",
@@ -77,7 +106,7 @@ final class DornSchema
             );
             return self::$ready = true;
         } catch (\Throwable $e) {
-            error_log('DORN module: could not update its tables, so DORN environment checks are off: ' . $e->getMessage());
+            error_log('DORN module: could not update its tables, so DORN environment checks and notifications are off: ' . $e->getMessage());
             return self::$ready = false;
         }
     }

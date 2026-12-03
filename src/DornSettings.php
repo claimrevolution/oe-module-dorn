@@ -2,8 +2,9 @@
 
 /**
  * The module's own settings (mod_dorn_settings), for values that belong to this OpenEMR's DORN
- * setup rather than to a user: the DORN environment the setup was made in, and the cached answer
- * of the DornEnvironment endpoint.
+ * setup rather than to a user: the DORN environment the setup was made in, the cached answer
+ * of the DornEnvironment endpoint, the webhook's settings (URL, encrypted secret, import mode,
+ * notice user) and the compendium flags compendium pushes leave.
  *
  * Reads return null and writes do nothing when the table can't be created (see DornSchema), so a
  * page never fails because of a setting.
@@ -27,6 +28,16 @@ final class DornSettings
     public const SETUP_ENVIRONMENT = 'setup_environment';
     /** JSON of DornEnvironmentStatus::toArray(). */
     public const ENVIRONMENT_CACHE = 'dorn_environment_cache';
+    /** The webhook URL exactly as the Labs API stored it: the aud every push token must carry. */
+    public const WEBHOOK_URL = 'webhook_url';
+    /** The webhook secret from PUT Webhook, encrypted with CryptoGen (never stored or shown in clear). */
+    public const WEBHOOK_SECRET = 'webhook_secret';
+    /** "auto" (the default) or "notify" (InboxDecision::MODE_*). */
+    public const IMPORT_MODE = 'webhook_import_mode';
+    /** The OpenEMR user who turned notifications on; notices go to them. */
+    public const NOTICE_USER = 'notice_user';
+    /** + lab guid: when a compendium push said the lab has a new compendium (UTC). Cleared by a successful install. */
+    public const COMPENDIUM_AVAILABLE_PREFIX = 'compendium_available:';
 
     public static function get(string $key): ?string
     {
@@ -52,6 +63,31 @@ final class DornSettings
             . "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()",
             [$key, $value]
         );
+    }
+
+    /**
+     * Every setting whose key starts with $prefix, by the rest of the key.
+     *
+     * @return array<string, string>
+     */
+    public static function withPrefix(string $prefix): array
+    {
+        if (!DornSchema::ensure()) {
+            return [];
+        }
+        try {
+            $rows = QueryUtils::fetchRecords(
+                "SELECT setting_key, setting_value FROM `mod_dorn_settings` WHERE setting_key LIKE ?",
+                [addcslashes($prefix, '%_\\') . '%']
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+        $values = [];
+        foreach ($rows as $row) {
+            $values[substr((string) $row['setting_key'], strlen($prefix))] = (string) ($row['setting_value'] ?? '');
+        }
+        return $values;
     }
 
     public static function delete(string $key): void

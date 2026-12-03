@@ -63,3 +63,31 @@ CREATE TABLE IF NOT EXISTS `mod_dorn_auth` (
   `access_token_expires_at` DATETIME DEFAULT NULL,
   `updated_at` DATETIME DEFAULT NULL
 ) ENGINE=InnoDB;
+
+-- DORN webhook (2.0.0). Pushes from the Labs API wait here until they are handled. A result has one row for good
+-- (dedupe_key "result:<guid>"), so it is imported once however it arrives. Same definition as DornSchema::CREATE_INBOX.
+CREATE TABLE IF NOT EXISTS `mod_dorn_inbox` (
+  `id` BIGINT(20) NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  `type` VARCHAR(20) NOT NULL,
+  `guid` VARCHAR(36) NOT NULL,
+  `order_number` VARCHAR(50) DEFAULT NULL,
+  `dedupe_key` VARCHAR(64) DEFAULT NULL,
+  `source` VARCHAR(10) NOT NULL DEFAULT 'push',
+  `state` VARCHAR(20) NOT NULL DEFAULT 'pending',
+  `attempts` INT NOT NULL DEFAULT 0,
+  `next_attempt_at` DATETIME DEFAULT NULL,
+  `claim_token` VARCHAR(32) DEFAULT NULL,
+  `claimed_until` DATETIME DEFAULT NULL,
+  `last_error` TEXT DEFAULT NULL,
+  `received_at` DATETIME NOT NULL,
+  `handled_at` DATETIME DEFAULT NULL,
+  UNIQUE KEY `uq_mod_dorn_inbox_dedupe` (`dedupe_key`),
+  KEY `ix_mod_dorn_inbox_due` (`state`, `next_attempt_at`)
+) ENGINE=InnoDB;
+
+-- The push token ids (jti) seen in the last 10 minutes, so a captured push can't be replayed.
+CREATE TABLE IF NOT EXISTS `mod_dorn_webhook_jti` (
+  `jti` VARCHAR(64) NOT NULL PRIMARY KEY,
+  `seen_at` DATETIME NOT NULL,
+  KEY `ix_mod_dorn_webhook_jti_seen` (`seen_at`)
+) ENGINE=InnoDB;
