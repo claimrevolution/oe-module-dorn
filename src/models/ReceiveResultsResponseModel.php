@@ -24,6 +24,8 @@ class ReceiveResultsResponseModel
     public $message;
     public $resultsParseMsg;
     public $parseMsgArray;
+    /** True when nothing came back from the Labs API (no result, or a failed DORN call): worth trying again later. */
+    public $fetchFailed = false;
 
     public function __construct()
     {

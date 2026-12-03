@@ -23,6 +23,26 @@ use OpenEMR\Modules\Dorn\models\ReceiveResultsResponseModel;
 
 class ReceiveHl7Results
 {
+    /** Set by runAs(): the user automatic imports (notify.php, the background service) act as, since they have no session. */
+    private int $runAsUserId = 0;
+    private string $runAsUsername = '';
+
+    /**
+     * Import as this user instead of the session's: documents filed are owned by $userId, and notices and audit events name
+     * $username. Used by automatic imports, which run without a login.
+     */
+    public function runAs(int $userId, string $username): self
+    {
+        $this->runAsUserId = max(0, $userId);
+        $this->runAsUsername = trim($username);
+        return $this;
+    }
+
+    private function actingUsername(): string
+    {
+        return $this->runAsUsername !== '' ? $this->runAsUsername : (string) SessionCompat::get('authUser', '');
+    }
+
     /**
      * This receives a single lab result base on guid, the catch here is that
      * a lab could be split!  if this happens then more than one result is
@@ -36,6 +56,7 @@ class ReceiveHl7Results
         if (empty($labResults)) {
             $rtv = new ReceiveResultsResponseModel();
             $rtv->isSuccess = false;
+            $rtv->fetchFailed = true;
             $rtv->message = "No results found with GUID " . $resultsGuid;
             return [$rtv]; // Return an array with a single response model
         }
@@ -45,6 +66,7 @@ class ReceiveHl7Results
                 // The API reports a failed DORN call as a row with isSuccess false and no result in it.
                 $rtv = new ReceiveResultsResponseModel();
                 $rtv->isSuccess = false;
+                $rtv->fetchFailed = true;
                 $rtv->message = (string) ($result->responseMessage ?? '') ?: xl('The lab service reported an error.');
                 $responseModels[] = $rtv;
                 continue;
@@ -855,7 +877,10 @@ class ReceiveHl7Results
                                 $results_category_id, // TBD: Make sure not 0
                                 $filename,
                                 $this->rhl7MimeType($fileext),
-                                $data
+                                $data,
+                                '',
+                                1,
+                                $this->runAsUserId // 0: the session user
                             );
                             if ($rc) {
                                 return $this->rhl7LogMsg($rc);
@@ -956,7 +981,10 @@ class ReceiveHl7Results
                         $results_category_id, // TBD: Make sure not 0
                         $filename,
                         $this->rhl7MimeType($fileext),
-                        $data
+                        $data,
+                        '',
+                        1,
+                        $this->runAsUserId // 0: the session user
                     );
                     if ($rc) {
                         return $this->rhl7LogMsg($rc);
@@ -1116,7 +1144,7 @@ class ReceiveHl7Results
             }
             AuditLoggerCompat::logger()->newEvent(
                 "lab-results-error",
-                SessionCompat::get('authUser'),
+                $this->actingUsername(),
                 SessionCompat::get('authProvider'),
                 0,
                 $msg
@@ -1194,7 +1222,7 @@ class ReceiveHl7Results
             $mdm_docname .= preg_replace('/[^0-9]/', '', (string) $mdm_datetime);
             $filename = $mdm_docname . '.txt';
             $d = new Document();
-            $rc = $d->createDocument($patient_id, $mdm_category_id, $filename, 'text/plain', $mdm_text);
+            $rc = $d->createDocument($patient_id, $mdm_category_id, $filename, 'text/plain', $mdm_text, '', 1, $this->runAsUserId);
             if (!$rc) {
                 $this->rhl7LogMsg(xl('Document created') . ": $filename", false);
                 if ($provider) {
@@ -1588,7 +1616,7 @@ class ReceiveHl7Results
             return;
         }
 
-        $authUser = SessionCompat::get('authUser');
+        $authUser = $this->actingUsername();
         $message_sender = $authUser;
         $message_group = 'Default';
         $authorized = '0';
