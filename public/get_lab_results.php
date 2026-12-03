@@ -20,6 +20,7 @@
     use OpenEMR\Core\Header;
     use OpenEMR\Modules\Dorn\ReceiveHl7Results;
     use OpenEMR\Modules\Dorn\Webhook\DornInbox;
+    use OpenEMR\Modules\Dorn\Webhook\InboxDecision;
 
 if (!empty($_GET)) {
     CsrfHelper::checkCsrfInput(INPUT_GET, dieOnFail: true);
@@ -41,17 +42,50 @@ if (empty($rejectResults)) {
 }
 
 $busy = false;
-if ($resultsGuid && DornInbox::isBeingImported((string) $resultsGuid)) {
-    // notify.php or the background service is importing it right now; a second import would file it twice.
-    $busy = true;
-} elseif ($resultsGuid) {
-    $hl7Results = new ReceiveHl7Results();
-    $response = $hl7Results->receiveResults($resultsGuid, $rejectResults);
-    $allFiled = is_array($response) && $response !== []
-        && !in_array(false, array_map(fn($model): bool => !empty($model->isSuccess), $response), true);
-    if ($allFiled) {
-        // Filed and acked: no push or background sweep imports it again.
-        DornInbox::markResultHandled((string) $resultsGuid);
+$importError = '';
+if ($resultsGuid) {
+    // Take the result's inbox row as notify.php and the background service do, so an automatic import can't run at the same time
+    // and file it twice. A live lease means one is running right now.
+    $lease = DornInbox::claimManual((string) $resultsGuid);
+    if ($lease === null) {
+        $busy = true;
+    } else {
+        $outcome = InboxDecision::FAILED;
+        $error = '';
+        try {
+            $hl7Results = new ReceiveHl7Results();
+            $response = $hl7Results
+                ->beforeEachPart(fn() => DornInbox::renew($lease['id'], $lease['token']))
+                ->receiveResults($resultsGuid, $rejectResults);
+            $parts = [];
+            $messages = [];
+            foreach ($response as $model) {
+                $parts[] = ['success' => !empty($model->isSuccess), 'fetchFailed' => !empty($model->fetchFailed)];
+                if (empty($model->isSuccess) && trim((string) ($model->message ?? '')) !== '') {
+                    $messages[] = trim((string) $model->message);
+                }
+            }
+            $outcome = InboxDecision::manualOutcome($parts);
+            $error = implode('; ', $messages);
+        } catch (\Throwable $e) {
+            // Part of it may be filed: fail the row so no automatic import files it again.
+            error_log('DORN module: manual retrieve of ' . $resultsGuid . ' failed: ' . $e->getMessage());
+            $error = $e->getMessage();
+            $importError = xl("The import stopped with an error. Check the patient's chart before retrieving these results again. Details are in the OpenEMR error log.");
+            unset($response);
+        }
+        try {
+            match ($outcome) {
+                // Filed and acked: no push or background sweep imports it again.
+                InboxDecision::DONE => DornInbox::finish($lease['id'], $lease['token'], InboxDecision::STATE_DONE, null),
+                // Nothing came back: the row goes back exactly as it was.
+                InboxDecision::RELEASE => DornInbox::release($lease['id'], $lease['token']),
+                default => DornInbox::finish($lease['id'], $lease['token'], InboxDecision::STATE_FAILED, $error),
+            };
+        } catch (\Throwable $e) {
+            // The lease runs out by itself in a few minutes.
+            error_log('DORN module: could not record a manual retrieve: ' . $e->getMessage());
+        }
     }
 }
 
@@ -68,6 +102,8 @@ if ($resultsGuid && DornInbox::isBeingImported((string) $resultsGuid)) {
         echo '<div class="alert alert-info" role="alert">';
         echo xlt('These results are being imported automatically right now. Check the Results tab again in a minute.');
         echo '</div>';
+    } elseif ($importError !== '') {
+        echo '<div class="alert alert-danger" role="alert">' . text($importError) . '</div>';
     } elseif (isset($response) && is_array($response)) {
         if (count($response) > 1) {
             echo '<div class="alert alert-info" role="alert">';

@@ -10,7 +10,7 @@
  * isn't on QueryUtils on every OpenEMR line the module supports.
  *
  * A result has one row for good (dedupe_key "result:<guid>"): a repeated push, the background sweep and a manual retrieve all
- * meet on it, so a result is imported once.
+ * meet on it, so a result is imported once. A manual retrieve or reject leases the row too (claimManual()).
  *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
@@ -126,30 +126,70 @@ final class DornInbox
         );
     }
 
-    /** A result staff retrieved or rejected by hand: no push or sweep imports it again. */
-    public static function markResultHandled(string $resultGuid): void
+    /**
+     * Retrieve Results and Reject Results take the result's row the same way an automatic import does, so the two never run
+     * at once: the row is added if the result has none (the dedupe key keeps it to one), then leased whatever its state, tries
+     * or due time. Only a live lease (notify.php or the background service importing it, or another person's retrieve) refuses.
+     * A lease that ran out is taken over, as claim() does.
+     *
+     * Without a usable inbox (no table, a guid that isn't one, a database error) nothing can be importing it automatically
+     * either, so the caller goes ahead with id 0, which finish(), release() and renew() leave alone.
+     *
+     * @return array{id: int, token: string}|null null while another run holds the result
+     */
+    public static function claimManual(string $resultGuid): ?array
     {
         $guid = WebhookGuid::normalize($resultGuid);
         if ($guid === null || !DornSchema::ensure()) {
-            return;
+            return ['id' => 0, 'token' => ''];
         }
+        $key = InboxDecision::dedupeKey(WebhookPush::TYPE_RESULT, $guid);
+        $free = "(claimed_until IS NULL OR claimed_until <= NOW())";
         try {
-            QueryUtils::sqlStatementThrowException(
-                "INSERT INTO `mod_dorn_inbox` (type, guid, dedupe_key, source, state, attempts, received_at, handled_at) "
-                . "VALUES (?, ?, ?, ?, ?, 0, NOW(), NOW()) ON DUPLICATE KEY UPDATE state = VALUES(state), last_error = NULL, "
-                . "handled_at = NOW(), next_attempt_at = NULL, claim_token = NULL, claimed_until = NULL",
-                [WebhookPush::TYPE_RESULT, $guid, InboxDecision::dedupeKey(WebhookPush::TYPE_RESULT, $guid), self::SOURCE_MANUAL, InboxDecision::STATE_DONE]
+            self::add(WebhookPush::TYPE_RESULT, $guid, null, self::SOURCE_MANUAL);
+            $before = QueryUtils::querySingleRow(
+                "SELECT id, claim_token FROM `mod_dorn_inbox` WHERE dedupe_key = ? AND " . $free,
+                [$key]
             );
+            if (!is_array($before)) {
+                return null;
+            }
+            $id = (int) $before['id'];
+            $token = bin2hex(random_bytes(16));
+            QueryUtils::sqlStatementThrowException(
+                "UPDATE `mod_dorn_inbox` SET claim_token = ?, claimed_until = DATE_ADD(NOW(), INTERVAL " . self::LEASE_MINUTES . " MINUTE) "
+                . "WHERE id = ? AND " . $free . " AND claim_token <=> ?",
+                [$token, $id, $before['claim_token'] ?? null]
+            );
+            $row = QueryUtils::querySingleRow("SELECT id FROM `mod_dorn_inbox` WHERE id = ? AND claim_token = ?", [$id, $token]);
         } catch (\Throwable $e) {
-            error_log('DORN module: could not record a retrieved result: ' . $e->getMessage());
+            error_log('DORN module: could not take a result for a manual retrieve: ' . $e->getMessage());
+            return ['id' => 0, 'token' => ''];
         }
+        return is_array($row) ? ['id' => $id, 'token' => $token] : null;
     }
 
-    /** True while the background service or notify.php holds this result's row, so a manual retrieve would import it twice. */
-    public static function isBeingImported(string $resultGuid): bool
+    /** Gives a lease back without changing the row's state, tries or due time (a manual retrieve that changed nothing). */
+    public static function release(int $id, string $token): void
     {
-        $state = self::resultStates([$resultGuid]);
-        return ($state[WebhookGuid::normalize($resultGuid) ?? ''] ?? null)['importing'] ?? false;
+        QueryUtils::sqlStatementThrowException(
+            "UPDATE `mod_dorn_inbox` SET claim_token = NULL, claimed_until = NULL WHERE id = ? AND claim_token = ?",
+            [$id, $token]
+        );
+    }
+
+    /**
+     * True when an order status row for this OpenEMR order arrived at or after $changedAtEpoch, so the change has been (or is
+     * about to be) applied and a sweep would only repeat it. received_at is NOW() in the session's time zone, which
+     * UNIX_TIMESTAMP() reads back the same way.
+     */
+    public static function orderStatusSince(string $orderNumber, int $changedAtEpoch): bool
+    {
+        $row = QueryUtils::querySingleRow(
+            "SELECT id FROM `mod_dorn_inbox` WHERE type = ? AND order_number = ? AND UNIX_TIMESTAMP(received_at) >= ? LIMIT 1",
+            [WebhookPush::TYPE_ORDER_STATUS, $orderNumber, $changedAtEpoch]
+        );
+        return is_array($row);
     }
 
     /**

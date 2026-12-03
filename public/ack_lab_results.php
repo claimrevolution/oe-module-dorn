@@ -22,6 +22,7 @@
     use OpenEMR\Modules\Dorn\ConnectorApi;
     use OpenEMR\Modules\Dorn\NackMessages;
     use OpenEMR\Modules\Dorn\Webhook\DornInbox;
+    use OpenEMR\Modules\Dorn\Webhook\InboxDecision;
 
 if (!empty($_GET)) {
     CsrfHelper::checkCsrfInput(INPUT_GET, dieOnFail: true);
@@ -46,20 +47,36 @@ if ($resultsGuid !== '' && !$rejectResults) {
     // accepted by importing them (get_lab_results.php), which ACKs once they are filed.
     $ackError = xl('Results are accepted by importing them. Use Retrieve Results instead.');
 } elseif ($resultsGuid !== '' && $isReject) {
-    $ackResponse = ConnectorApi::sendAck($resultsGuid, true, NackMessages::staffRejection((string) ($_POST['reason'] ?? '')));
-    // getData/postData returns "" on a transport/HTTP failure; flag an error on a
-    // non-object return or an explicit isSuccess === false so we don't tell the
-    // user the lab was notified when it wasn't.
-    $ackFailed = ($ackResponse === "" || $ackResponse === false || $ackResponse === null)
-        || (is_object($ackResponse) && property_exists($ackResponse, 'isSuccess') && !$ackResponse->isSuccess);
-    if ($ackFailed) {
-        $ackError = (is_object($ackResponse) && !empty($ackResponse->responseMessage))
-            ? $ackResponse->responseMessage
-            : xl('Could not reach the lab service — the acknowledgement may not have been sent.');
+    // Take the result's inbox row first, as a retrieve does: an automatic import may be filing it right now, and rejecting it
+    // underneath would leave it both filed and rejected.
+    $lease = DornInbox::claimManual($resultsGuid);
+    if ($lease === null) {
+        $ackError = xl('These results are being imported automatically right now. Check the Results tab again in a minute.');
     } else {
-        $rejected = true;
-        // A push or the background service must not import it afterwards.
-        DornInbox::markResultHandled($resultsGuid);
+        $ackResponse = ConnectorApi::sendAck($resultsGuid, true, NackMessages::staffRejection((string) ($_POST['reason'] ?? '')));
+        // getData/postData returns "" on a transport/HTTP failure; flag an error on a
+        // non-object return or an explicit isSuccess === false so we don't tell the
+        // user the lab was notified when it wasn't.
+        $ackFailed = ($ackResponse === "" || $ackResponse === false || $ackResponse === null)
+            || (is_object($ackResponse) && property_exists($ackResponse, 'isSuccess') && !$ackResponse->isSuccess);
+        try {
+            if ($ackFailed) {
+                DornInbox::release($lease['id'], $lease['token']);
+            } else {
+                // A push or the background service must not import it afterwards.
+                DornInbox::finish($lease['id'], $lease['token'], InboxDecision::STATE_DONE, null);
+            }
+        } catch (\Throwable $e) {
+            // The lease runs out by itself in a few minutes.
+            error_log('DORN module: could not record a rejected result: ' . $e->getMessage());
+        }
+        if ($ackFailed) {
+            $ackError = (is_object($ackResponse) && !empty($ackResponse->responseMessage))
+                ? $ackResponse->responseMessage
+                : xl('Could not reach the lab service — the acknowledgement may not have been sent.');
+        } else {
+            $rejected = true;
+        }
     }
 }
 

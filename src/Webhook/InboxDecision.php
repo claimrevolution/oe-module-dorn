@@ -39,6 +39,8 @@ final class InboxDecision
     public const DONE = 'done';
     public const RETRY = 'retry';
     public const FAILED = 'failed';
+    /** A manual retrieve that changed nothing: give the row back as it was. */
+    public const RELEASE = 'release';
     /** onClaim(): go ahead, or the result's previous run died part way. */
     public const PROCEED = 'proceed';
     public const INTERRUPTED = 'interrupted';
@@ -88,6 +90,27 @@ final class InboxDecision
             }
         }
         return self::afterError($attempts);
+    }
+
+    /**
+     * After a manual Retrieve Results: DONE when every part was filed; RELEASE when nothing came back from the Labs API, so the
+     * row goes back as it was; otherwise FAILED, because part of the result may be in the chart and an automatic import must not
+     * file it again. Staff can still retrieve a failed result by hand.
+     *
+     * @param list<array{success: bool, fetchFailed: bool}> $parts one per model receiveResults returned
+     */
+    public static function manualOutcome(array $parts): string
+    {
+        $successes = array_column($parts, 'success');
+        if ($parts !== [] && !in_array(false, $successes, true)) {
+            return self::DONE;
+        }
+        foreach ($parts as $part) {
+            if ($part['success'] || !$part['fetchFailed']) {
+                return self::FAILED;
+            }
+        }
+        return self::RELEASE;
     }
 
     /** After an error that may pass (the Labs API unreachable, an exception): RETRY while there are tries left. */

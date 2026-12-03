@@ -73,6 +73,29 @@ final class InboxDecisionTest extends TestCase
         self::assertSame($expected, InboxDecision::resultOutcome($parts, $attempts));
     }
 
+    /** @return iterable<string, array{list<array{success: bool, fetchFailed: bool}>, string}> */
+    public static function manualOutcomes(): iterable
+    {
+        $filed = ['success' => true, 'fetchFailed' => false];
+        $notFetched = ['success' => false, 'fetchFailed' => true];
+        $notFiled = ['success' => false, 'fetchFailed' => false];
+
+        yield 'filed' => [[$filed], InboxDecision::DONE];
+        yield 'split, both filed' => [[$filed, $filed], InboxDecision::DONE];
+        yield 'nothing came back' => [[], InboxDecision::RELEASE];
+        yield 'fetch failed' => [[$notFetched], InboxDecision::RELEASE];
+        yield 'not filed' => [[$notFiled], InboxDecision::FAILED];
+        yield 'split, one filed' => [[$filed, $notFiled], InboxDecision::FAILED];
+        yield 'split, one filed, one not fetched' => [[$filed, $notFetched], InboxDecision::FAILED];
+    }
+
+    /** @param list<array{success: bool, fetchFailed: bool}> $parts */
+    #[DataProvider('manualOutcomes')]
+    public function testManualOutcome(array $parts, string $expected): void
+    {
+        self::assertSame($expected, InboxDecision::manualOutcome($parts));
+    }
+
     /** @return iterable<string, array{int, string}> */
     public static function errors(): iterable
     {
