@@ -12,12 +12,12 @@
 
 namespace OpenEMR\Modules\Dorn;
 
-use DateTime;
 use OpenEMR\Modules\Dorn\Compat\KernelCompat;
 use OpenEMR\Modules\Dorn\models\AckViewModel;
 use OpenEMR\Modules\Dorn\models\ApiResponseViewModel;
 use OpenEMR\Modules\Dorn\models\CompendiumInstallDateViewModel;
 use OpenEMR\Modules\Dorn\models\LabOrderViewModel;
+use OpenEMR\Modules\Dorn\Webhook\ReadyItems;
 
 class ConnectorApi
 {
@@ -30,6 +30,65 @@ class ConnectorApi
      * each, and DORN may take up to 60s per call, so this call can run far longer than the others.
      */
     public const PRIMARY_ROUTES_UPDATE_TIMEOUT_SECONDS = 300;
+    /** The module's webhook registration (CustomerNotificationsController). */
+    public const WEBHOOK_PATH = '/api/Customer/v1/Webhook';
+    public const WEBHOOK_TEST_PATH = '/api/Customer/v1/Webhook/Test';
+    public const READY_ITEMS_PATH = '/api/Customer/v1/ReadyItems';
+
+    /**
+     * PUT api/Customer/v1/Webhook: registers $url, turned off until testWebhook() succeeds. The answer (200, or 400 with the reason)
+     * carries the new secret, this once only. Never log it.
+     */
+    public static function registerWebhook(string $url)
+    {
+        return ConnectorApi::putData(ConnectorApi::getServerInfo() . self::WEBHOOK_PATH, ['url' => $url]);
+    }
+
+    /** GET api/Customer/v1/Webhook: { registered, url, enabled, verifiedUtc, failingSinceUtc, lastError, lastPushUtc }, or "" on failure. */
+    public static function getWebhook()
+    {
+        return ConnectorApi::getData(ConnectorApi::getServerInfo() . self::WEBHOOK_PATH);
+    }
+
+    /** POST api/Customer/v1/Webhook/Test: the Labs API pings notify.php with the stored secret; a 2xx turns the webhook on. */
+    public static function testWebhook()
+    {
+        return ConnectorApi::postData(ConnectorApi::getServerInfo() . self::WEBHOOK_TEST_PATH, new \stdClass());
+    }
+
+    /** DELETE api/Customer/v1/Webhook: turns it off and deletes the secret at the Labs API. */
+    public static function deleteWebhook()
+    {
+        return ConnectorApi::deleteData(ConnectorApi::getServerInfo() . self::WEBHOOK_PATH);
+    }
+
+    /**
+     * GET api/Customer/v1/ReadyItems, with short timeouts: Home, Results and Lab Setup ask on every load, and a page must not hang
+     * on it. Without ?since= the Labs API lists orders changed in the last 24 hours, which is all the module shows.
+     */
+    public static function getReadyItems(): ReadyItems
+    {
+        $url = ConnectorApi::getServerInfo() . self::READY_ITEMS_PATH;
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ConnectorApi::buildHeader());
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $result = curl_exec($ch);
+        $httpcode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = ($result === false) ? curl_error($ch) : '';
+        curl_close($ch);
+        if ($result === false) {
+            error_log('DORN API cURL error (GET ' . $url . '): ' . $curlErr);
+            return ReadyItems::unavailable();
+        }
+        // 404 is a Labs API older than ReadyItems: expected, and it would fill the log on every page load.
+        if ($httpcode !== 200 && $httpcode !== 404) {
+            error_log('DORN API error: HTTP ' . $httpcode . ' from GET ' . $url);
+        }
+        return ReadyItems::fromResponse($httpcode, (string) $result);
+    }
 
     public static function searchOrderStatus($originalOrderNumber, $primaryId, $startDateTime, $endDateTime)
     {
@@ -82,9 +141,18 @@ class ConnectorApi
         $api_server = ConnectorApi::getServerInfo();
         $url = $api_server . "/api/Labs/v1/SetCompendiumInstallDate";
         $data = new CompendiumInstallDateViewModel();
-        $data->installDate = (new DateTime())->format('Y-m-d\TH:i:s');
+        $data->installDate = ConnectorApi::compendiumInstallDate(time());
         $data->labGuid = $labGuid;
         return ConnectorApi::putData($url, $data);
+    }
+
+    /**
+     * The install time for SetCompendiumInstallDate, in UTC with a Z. The Labs API compares it with lab.compendium_available_utc
+     * for ReadyItems; a local time without a zone was read as UTC and could leave a just-installed compendium flagged as new.
+     */
+    public static function compendiumInstallDate(int $now): string
+    {
+        return gmdate('Y-m-d\TH:i:s\Z', $now);
     }
 
     public static function searchPendingLabResults($labAccountNumber, $startDateTime, $endDateTime)

@@ -72,4 +72,16 @@ final class ConnectorApiQueryTest extends TestCase
         self::assertFalse($refused->timedOut);
         self::assertFalse($httpError->timedOut);
     }
+
+    public function testCompendiumInstallDateIsUtc(): void
+    {
+        self::assertSame('2027-01-15T08:00:00Z', ConnectorApi::compendiumInstallDate(1_800_000_000));
+    }
+
+    public function testWebhookPaths(): void
+    {
+        self::assertSame('/api/Customer/v1/Webhook', ConnectorApi::WEBHOOK_PATH);
+        self::assertSame('/api/Customer/v1/Webhook/Test', ConnectorApi::WEBHOOK_TEST_PATH);
+        self::assertSame('/api/Customer/v1/ReadyItems', ConnectorApi::READY_ITEMS_PATH);
+    }
 }
