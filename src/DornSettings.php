@@ -38,6 +38,8 @@ final class DornSettings
     public const NOTICE_USER = 'notice_user';
     /** + lab guid: when a compendium push said the lab has a new compendium (UTC). Cleared by a successful install. */
     public const COMPENDIUM_AVAILABLE_PREFIX = 'compendium_available:';
+    /** The newest ReadyItems order status change the background service has swept (UTC), so each change is handled once. */
+    public const ORDERS_SWEPT_UNTIL = 'orders_swept_until';
 
     public static function get(string $key): ?string
     {

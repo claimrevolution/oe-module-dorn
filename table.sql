@@ -91,3 +91,11 @@ CREATE TABLE IF NOT EXISTS `mod_dorn_webhook_jti` (
   `seen_at` DATETIME NOT NULL,
   KEY `ix_mod_dorn_webhook_jti_seen` (`seen_at`)
 ) ENGINE=InnoDB;
+
+-- The background service (2.0.0): every 5 minutes it finishes notifications and, with automatic import on, imports ready
+-- results. Added off; enabling the module turns it on (ModuleManagerListener). Installs that never re-run this file get it,
+-- on, from DornSchema::ensure() the first time a module page loads.
+#IfNotRow background_services name DORN_Results
+INSERT INTO `background_services` (`name`, `title`, `active`, `running`, `next_run`, `execute_interval`, `function`, `require_once`, `sort_order`) VALUES
+('DORN_Results', 'DORN lab results and notifications', 0, 0, NOW(), 5, 'oe_module_dorn_background_service', '/interface/modules/custom_modules/oe-module-dorn/background_service.php', 100);
+#EndIf

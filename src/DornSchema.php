@@ -12,7 +12,8 @@
  *    are marked 'test';
  *  - mod_dorn_routes.retired_at, set when "Retire DORN ... setup" retires a route;
  *  - mod_dorn_inbox, the pushes from the Labs API until they are handled (2.0.0 webhook);
- *  - mod_dorn_webhook_jti, the push token ids seen in the last 10 minutes (replay protection).
+ *  - mod_dorn_webhook_jti, the push token ids seen in the last 10 minutes (replay protection);
+ *  - the DORN_Results background service (background_services), on, for installs whose table.sql predates it.
  * The same statements are in table.sql for new installs.
  *
  * @package   OpenEMR
@@ -27,11 +28,12 @@ declare(strict_types=1);
 namespace OpenEMR\Modules\Dorn;
 
 use OpenEMR\Common\Database\QueryUtils;
+use OpenEMR\Modules\Dorn\Webhook\DornBackgroundService;
 
 final class DornSchema
 {
     /** Bump when ensure() learns a new change; installs at this version skip the checks. */
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     public const SETTINGS_TABLE = 'mod_dorn_settings';
     public const ROUTES_TABLE = 'mod_dorn_routes';
@@ -99,6 +101,7 @@ final class DornSchema
             }
             QueryUtils::sqlStatementThrowException(self::CREATE_INBOX);
             QueryUtils::sqlStatementThrowException(self::CREATE_JTI);
+            DornBackgroundService::register(basename(dirname(__DIR__)));
             QueryUtils::sqlStatementThrowException(
                 "INSERT INTO `mod_dorn_settings` (setting_key, setting_value, updated_at) VALUES (?, ?, NOW()) "
                 . "ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()",

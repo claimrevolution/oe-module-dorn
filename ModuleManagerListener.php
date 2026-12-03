@@ -24,6 +24,12 @@ use OpenEMR\Core\AbstractModuleActionListener;
 
 class ModuleManagerListener extends AbstractModuleActionListener
 {
+    /**
+     * The module's background service (OpenEMR\Modules\Dorn\Webhook\DornBackgroundService::NAME). Named here because Laminas
+     * loads this class without the module's namespace.
+     */
+    private const BACKGROUND_SERVICES = ['DORN_Results'];
+
     public function __construct()
     {
         parent::__construct();
@@ -118,6 +124,7 @@ class ModuleManagerListener extends AbstractModuleActionListener
     private function enable($modId, $currentActionStatus): mixed
     {
         self::setModuleState($modId, '1', '0');
+        self::setTaskState('1', self::BACKGROUND_SERVICES, true);
         return $currentActionStatus;
     }
 
@@ -130,6 +137,7 @@ class ModuleManagerListener extends AbstractModuleActionListener
     {
         // allow config button to show before enable.
         self::setModuleState($modId, '0', '1');
+        self::setTaskState('0', self::BACKGROUND_SERVICES);
         return $currentActionStatus;
     }
 
@@ -140,6 +148,7 @@ class ModuleManagerListener extends AbstractModuleActionListener
      */
     private function unregister($modId, $currentActionStatus): mixed
     {
+        self::setTaskState('0', self::BACKGROUND_SERVICES, false, true);
         return $currentActionStatus;
     }
 
