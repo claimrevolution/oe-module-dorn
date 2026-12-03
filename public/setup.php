@@ -27,6 +27,7 @@ use OpenEMR\Modules\Dorn\CsrfHelper;
 use OpenEMR\Modules\Dorn\DornAuthenticationException;
 use OpenEMR\Modules\Dorn\DornEnvironment;
 use OpenEMR\Modules\Dorn\DornEnvironmentService;
+use OpenEMR\Modules\Dorn\DornSettings;
 use OpenEMR\Modules\Dorn\Webhook\InboxDecision;
 use OpenEMR\Modules\Dorn\Webhook\WebhookSettings;
 use OpenEMR\Modules\Dorn\Webhook\WebhookStatus;
@@ -74,9 +75,17 @@ $testConnection = function () use (&$actionMessage, &$errorMessage, &$environmen
 };
 
 /** Asks the Labs API to ping notify.php with the stored secret; only a 2xx turns the webhook on. */
-$testNotifications = function () use (&$actionMessage, &$errorMessage): void {
+/**
+ * Recording the notice user turns auto-import on, so it happens only once a test succeeds: when notifications are turned on
+ * ($recordUser), or by the first successful test after a failed one.
+ */
+$testNotifications = function (bool $recordUser) use (&$actionMessage, &$errorMessage): void {
     $test = ConnectorApi::testWebhook();
     if (is_object($test) && !empty($test->isSuccess)) {
+        $recorded = DornSettings::get(DornSettings::NOTICE_USER);
+        if ($recordUser || $recorded === null || $recorded === '') {
+            WebhookSettings::setNoticeUser((string) SessionCompat::get('authUser', ''));
+        }
         $actionMessage = xlt("Notifications are on. The Labs API reached this OpenEMR and will tell it about new results, order updates and compendiums.");
         return;
     }
@@ -103,12 +112,11 @@ if (!empty($_POST)) {
                 // Push tokens carry the URL exactly as the Labs API stored it, so keep that one, not what was typed.
                 $registeredUrl = trim((string) ($registration->url ?? ''));
                 WebhookSettings::saveRegistration($registeredUrl !== '' ? $registeredUrl : $url, $secret);
-                WebhookSettings::setNoticeUser((string) SessionCompat::get('authUser', ''));
-                $testNotifications();
+                $testNotifications(true);
             }
         }
     } elseif (isset($_POST['testNotifications'])) {
-        $testNotifications();
+        $testNotifications(false);
     } elseif (isset($_POST['turnOffNotifications'])) {
         $off = ConnectorApi::deleteWebhook();
         // Forget the secret whatever the Labs API said: notify.php then refuses every push.

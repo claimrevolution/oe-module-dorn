@@ -114,4 +114,38 @@ final class DornBackgroundServiceTest extends TestCase
 
         self::assertSame('2026-12-03T10:00:00.000000Z', $sweep['cursor']);
     }
+    public function testACutBatchSavesTheTimeOfTheLastOrderHandled(): void
+    {
+        $orders = [self::order('1', '2026-12-03T10:00:00Z'), self::order('2', '2026-12-03T10:01:00Z'), self::order('3', '2026-12-03T10:02:00Z')];
+
+        self::assertSame('2026-12-03T10:01:00.000000Z', DornBackgroundService::cursorAfterCut($orders, 2, null));
+    }
+
+    public function testACutBatchNeverSplitsOrdersSharingATime(): void
+    {
+        $orders = [self::order('1', '2026-12-03T10:00:00Z'), self::order('2', '2026-12-03T10:01:00Z'), self::order('3', '2026-12-03T10:01:00Z')];
+
+        // Order 3 shares order 2's time, so the cursor stops before both and the next run takes them again.
+        self::assertSame('2026-12-03T10:00:00.000000Z', DornBackgroundService::cursorAfterCut($orders, 2, null));
+    }
+
+    public function testACutBeforeAnyOrderKeepsTheCursor(): void
+    {
+        $orders = [self::order('1', '2026-12-03T10:00:00Z')];
+
+        self::assertNull(DornBackgroundService::cursorAfterCut($orders, 0, null));
+        self::assertSame('2026-12-03T09:00:00.000000Z', DornBackgroundService::cursorAfterCut($orders, 0, '2026-12-03T09:00:00.000000Z'));
+    }
+
+    public function testPushesCoverABatchOnlyWhenConnectedBeforeItsOldestChange(): void
+    {
+        $orders = [self::order('2', '2026-12-03T10:05:00Z'), self::order('1', '2026-12-03T10:00:00Z')];
+
+        self::assertTrue(DornBackgroundService::pushesCover('2026-12-03T09:59:59Z', $orders));
+        self::assertFalse(DornBackgroundService::pushesCover('2026-12-03T10:00:00Z', $orders), 'connected at the same moment');
+        self::assertFalse(DornBackgroundService::pushesCover('2026-12-03T10:03:00Z', $orders), 'reconnected during the batch');
+        self::assertFalse(DornBackgroundService::pushesCover('', $orders), 'never verified');
+        self::assertFalse(DornBackgroundService::pushesCover('not a date', $orders));
+        self::assertFalse(DornBackgroundService::pushesCover('2026-12-03T09:00:00Z', []));
+    }
 }

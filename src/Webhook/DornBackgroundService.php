@@ -136,8 +136,59 @@ final class DornBackgroundService
     }
 
     /**
-     * A site whose webhook is connected gets order status pushes, and sweeping would only repeat them (and their notices), so
-     * then the cursor just moves on. Otherwise each change becomes an order status row, handled exactly like a push.
+     * Where the cursor goes when the time budget ran out after $handled of $orders (ordersToSweep()'s batch, oldest first): the
+     * time of the last order handled, but never a time an unhandled order shares, since the next run only takes orders after the
+     * cursor. $previous when no time qualifies.
+     *
+     * Pure, so it is unit-tested.
+     *
+     * @param list<array{orderGuid: string, originalOrderNumber: string, status: string, statusUpdatedUtc: string}> $orders
+     */
+    public static function cursorAfterCut(array $orders, int $handled, ?string $previous): ?string
+    {
+        if ($handled <= 0 || $handled >= count($orders)) {
+            return $previous;
+        }
+        $firstLeft = self::utc((string) ($orders[$handled]['statusUpdatedUtc'] ?? ''));
+        $best = $previous !== null ? self::utc($previous) : null;
+        for ($i = 0; $i < $handled; $i++) {
+            $at = self::utc((string) ($orders[$i]['statusUpdatedUtc'] ?? ''));
+            if ($at !== null && ($firstLeft === null || $at < $firstLeft) && ($best === null || $at > $best)) {
+                $best = $at;
+            }
+        }
+        return $best?->format(self::CURSOR_FORMAT) ?? $previous;
+    }
+
+    /**
+     * True when the webhook has been connected since before the oldest change in the batch, so order status pushes already
+     * delivered every one of them. The Labs API sets verifiedUtc when a test ping succeeds, and only a test turns a failing
+     * webhook back on, so verifiedUtc is when the current unbroken connection began.
+     *
+     * Pure, so it is unit-tested.
+     *
+     * @param list<array{orderGuid: string, originalOrderNumber: string, status: string, statusUpdatedUtc: string}> $orders
+     */
+    public static function pushesCover(string $connectedSinceUtc, array $orders): bool
+    {
+        $since = self::utc($connectedSinceUtc);
+        if ($since === null || $orders === []) {
+            return false;
+        }
+        foreach ($orders as $order) {
+            $at = self::utc((string) ($order['statusUpdatedUtc'] ?? ''));
+            if ($at === null || $at <= $since) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * While the webhook has been connected since before the batch began, order status pushes delivered it, and sweeping would only
+     * repeat them (and their notices), so the cursor just moves on. Otherwise (no webhook, or one that came back during the batch)
+     * each change becomes an order status row, handled exactly like a push; an order a push already told us about after the change
+     * is passed over, so its notice isn't raised twice.
      */
     private static function sweepOrders(ReadyItems $ready, InboxProcessor $processor, int $deadline): void
     {
@@ -146,13 +197,24 @@ final class DornBackgroundService
         if ($sweep['cursor'] === null || $sweep['cursor'] === $swept) {
             return;
         }
-        $pushesArrive = $sweep['orders'] !== [] && WebhookSettings::hasSecret()
-            && WebhookStatus::fromResponse(ConnectorApi::getWebhook(), true)->state === WebhookStatus::CONNECTED;
+        $pushesArrive = false;
+        if ($sweep['orders'] !== [] && WebhookSettings::hasSecret()) {
+            $webhook = WebhookStatus::fromResponse(ConnectorApi::getWebhook(), true);
+            $pushesArrive = $webhook->state === WebhookStatus::CONNECTED && self::pushesCover($webhook->verifiedUtc, $sweep['orders']);
+        }
         if (!$pushesArrive) {
-            foreach ($sweep['orders'] as $order) {
+            foreach ($sweep['orders'] as $handled => $order) {
                 if (time() >= $deadline) {
-                    // The cursor stays put and the next run takes this batch again; an update never moves an order backwards.
+                    // Save the orders handled so far, so the next run doesn't handle them (and notify) again.
+                    $cursor = self::cursorAfterCut($sweep['orders'], $handled, $swept);
+                    if ($cursor !== null && $cursor !== $swept) {
+                        DornSettings::set(DornSettings::ORDERS_SWEPT_UNTIL, $cursor);
+                    }
                     return;
+                }
+                $changedAt = self::utc($order['statusUpdatedUtc']);
+                if ($changedAt !== null && DornInbox::orderStatusSince($order['originalOrderNumber'], $changedAt->getTimestamp())) {
+                    continue;
                 }
                 $id = DornInbox::add(WebhookPush::TYPE_ORDER_STATUS, $order['orderGuid'], $order['originalOrderNumber'], DornInbox::SOURCE_SWEEP);
                 if ($id > 0) {
