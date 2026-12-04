@@ -273,9 +273,9 @@ class DornGenHl7Order extends GenHl7OrderBase
     ordered test or imaging service.
     */
     /**
-     * OBX-3 for an order-entry answer: the lab's question code, the question text and "L" (a local
-     * code), the form DORN checks answers against the compendium with. DORN refuses an answer whose
-     * OBX-3 is empty ("Missing required field OBX-3").
+     * OBX-3 for an order-entry answer: the question code (DORN's questionCode, as the compendium
+     * install stores it), the question text and "L" (a local code). DORN refuses an answer whose
+     * OBX-3 is empty ("Missing required field OBX-3") or names the lab's own question code.
      *
      * @return array{0: string, 1: string, 2: string}
      */

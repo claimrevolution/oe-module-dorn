@@ -87,6 +87,22 @@ final class LabCompendiumInstallTest extends TestCase
         );
     }
 
+    public function testQuestionCodeIsDornsOwnCode(): void
+    {
+        $aoe = (object) ['questionCode' => '_BzD8O8wEbum9n16WnT4sg', 'originalQuestionCode' => 'Capitol'];
+        self::assertSame('_BzD8O8wEbum9n16WnT4sg', LabCompendiumInstall::questionCode($aoe));
+    }
+
+    public function testQuestionCodeFallsBackToTheLabsCodeWhenDornsIsMissingOrTooLong(): void
+    {
+        self::assertSame('Capitol', LabCompendiumInstall::questionCode((object) ['originalQuestionCode' => 'Capitol']));
+        self::assertSame('Capitol', LabCompendiumInstall::questionCode((object) ['questionCode' => ' ', 'originalQuestionCode' => 'Capitol']));
+        self::assertSame(
+            'Capitol',
+            LabCompendiumInstall::questionCode((object) ['questionCode' => str_repeat('x', 32), 'originalQuestionCode' => 'Capitol'])
+        );
+    }
+
     public function testFreeTextIgnoresAnyAnswersDornSends(): void
     {
         self::assertNull(LabCompendiumInstall::questionFields(self::aoe('Free Text', ['x']))['options']);

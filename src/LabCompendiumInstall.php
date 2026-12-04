@@ -174,7 +174,7 @@ class LabCompendiumInstall
     public static function loadAoe($aoe, $lab_id, $aoeCount, $pcode)
     {
         ['fldtype' => $fldtype, 'options' => $options, 'tips' => $tips] = LabCompendiumInstall::questionFields($aoe);
-        $qcode = $aoe->originalQuestionCode;
+        $qcode = LabCompendiumInstall::questionCode($aoe);
         $question = $aoe->question;
         $required = empty($aoe->answerRequired) ? 0 : 1;
         $activity = 1;
@@ -275,6 +275,21 @@ class LabCompendiumInstall
             return ['fldtype' => 'T', 'options' => null, 'tips' => ''];
         }
         return ['fldtype' => $fldtype, 'options' => self::formatAnswers($answers, $verbose) ?: null, 'tips' => ''];
+    }
+
+    /**
+     * The question_code stored for a DORN question, and sent back in each answer's OBX-3. DORN checks
+     * answers against its own questionCode ("The following provided QuestionsCodes are not valid"
+     * for the lab's originalQuestionCode), so that is used whenever DORN sends one that fits
+     * procedure_questions.question_code (varchar 31).
+     */
+    public static function questionCode(object $aoe): string
+    {
+        $dornCode = trim((string) ($aoe->questionCode ?? ''));
+        if ($dornCode !== '' && strlen($dornCode) <= 31) {
+            return $dornCode;
+        }
+        return trim((string) ($aoe->originalQuestionCode ?? ''));
     }
 
     public static function getQuestionType($questionType)
