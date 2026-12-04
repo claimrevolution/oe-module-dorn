@@ -71,6 +71,23 @@ Changes:
   - The compendium install date is sent in UTC.
   - New tables: `mod_dorn_inbox` and `mod_dorn_webhook_jti`. They are added on the
     first page load if the module's SQL isn't re-run.
+- **Order-entry questions (AOE) work with DORN.** Orders with answers used to be
+  refused ("Missing required field OBX-3"). Each answer now names its question in
+  OBX-3 with DORN's own question code, the question text and `L`.
+  - **Reinstall each lab's compendium** after upgrading. That stores the questions
+    under DORN's codes (the old rows are switched off). Answers saved on an order
+    before the reinstall don't carry over: answer those orders again.
+  - **Yes/No** questions are shown as Yes/No buttons instead of a text box, and a
+    **Formatted Input** question is a text box with its format (e.g. `###.##`) as
+    the hint, instead of offering the format as an answer. A question type the
+    module doesn't know is still asked as free text and is logged.
+  - **Known OpenEMR issue:** OpenEMR's order form doesn't save answers to
+    multi-select (checkbox) questions, on every OpenEMR version. The one-line fix
+    in `interface/orders/qoe.inc.php` is being submitted to OpenEMR. Until a site
+    has it, leave multi-select questions unanswered; DORN still takes the order
+    when they aren't required.
+  - Sending an order DORN already accepted is refused by DORN ("Order is a
+    duplicate"); an order DORN refused can be sent again.
 - The **API URL** global is optional: blank uses the ClaimRev environment's
   DORN API (production for P, development's for S and D).
 - New `ZitadelAuth` (key-file parsing, RS256 assertion, JWT-bearer token request)
