@@ -15,14 +15,43 @@ namespace OpenEMR\Modules\Dorn;
 use Document;
 use OpenEMR\BC\ServiceContainer;
 use OpenEMR\Common\Database\QueryUtils;
-use OpenEMR\Common\Logging\EventAuditLogger;
-use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\OEGlobalsBag;
+use OpenEMR\Modules\Dorn\Compat\AuditLoggerCompat;
+use OpenEMR\Modules\Dorn\Compat\SessionCompat;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\models\ReceiveResultsResponseModel;
 
 class ReceiveHl7Results
 {
+    /** Set by runAs(): the user automatic imports (notify.php, the background service) act as, since they have no session. */
+    private int $runAsUserId = 0;
+    private string $runAsUsername = '';
+    /** Set by beforeEachPart(): run before each part of a (possibly split) result is filed. */
+    private ?\Closure $beforePart = null;
+
+    /**
+     * Import as this user instead of the session's: documents filed are owned by $userId, and notices and audit events name
+     * $username. Used by automatic imports, which run without a login.
+     */
+    public function runAs(int $userId, string $username): self
+    {
+        $this->runAsUserId = max(0, $userId);
+        $this->runAsUsername = trim($username);
+        return $this;
+    }
+
+    /** Calls $callback before each part is filed; the inbox uses it to keep its lease through a long split result. */
+    public function beforeEachPart(callable $callback): self
+    {
+        $this->beforePart = \Closure::fromCallable($callback);
+        return $this;
+    }
+
+    private function actingUsername(): string
+    {
+        return $this->runAsUsername !== '' ? $this->runAsUsername : (string) SessionCompat::get('authUser', '');
+    }
+
     /**
      * This receives a single lab result base on guid, the catch here is that
      * a lab could be split!  if this happens then more than one result is
@@ -36,11 +65,24 @@ class ReceiveHl7Results
         if (empty($labResults)) {
             $rtv = new ReceiveResultsResponseModel();
             $rtv->isSuccess = false;
+            $rtv->fetchFailed = true;
             $rtv->message = "No results found with GUID " . $resultsGuid;
             return [$rtv]; // Return an array with a single response model
         }
 
         foreach ($labResults as $result) {
+            if (is_object($result) && property_exists($result, 'isSuccess') && $result->isSuccess === false) {
+                // The API reports a failed DORN call as a row with isSuccess false and no result in it.
+                $rtv = new ReceiveResultsResponseModel();
+                $rtv->isSuccess = false;
+                $rtv->fetchFailed = true;
+                $rtv->message = (string) ($result->responseMessage ?? '') ?: xl('The lab service reported an error.');
+                $responseModels[] = $rtv;
+                continue;
+            }
+            if ($this->beforePart !== null) {
+                ($this->beforePart)();
+            }
             $receiveResultsResponseModel = $this->receiveSingleResults($result, $rejectResult);
             $responseModels[] = $receiveResultsResponseModel; // Add each response model to the array
         }
@@ -66,10 +108,22 @@ class ReceiveHl7Results
                 INNER JOIN procedure_providers pp ON
                     r.ppid = pp.ppid
                 WHERE lab_guid = ?
-                AND lab_account_number = ?
+                AND lab_account_number = ?"
+                // A lab can have a retired route (from the other DORN environment) and a current
+                // one with the same lab and account: file under the current one.
+                . (DornSchema::ensure() ? " ORDER BY r.retired_at IS NOT NULL" : "") . "
                 LIMIT 1;";
         $record = sqlQuery($sql, [$result->labGuid, $result->accountNumber]);
-
+        if (empty($record)) {
+            // Nothing to file the results under. Leave them pending on DORN (no ACK) so they can be
+            // retrieved once the route exists here.
+            $returnValue->message = xl('No DORN route in OpenEMR matches these results') . ' ('
+                . xl('lab') . ' ' . (($result->labName ?? '') ?: ($result->labGuid ?? '')) . ', '
+                . xl('lab account') . ' ' . ($result->accountNumber ?? '') . '). '
+                . xl('Create the route in Lab Setup, then retrieve the results again. They are still pending at the lab.');
+            $returnValue->isSuccess = false;
+            return $returnValue;
+        }
 
         $ppid = (int)$record['ppid'];
         $send_account = $record['send_fac_id'];
@@ -121,7 +175,7 @@ class ReceiveHl7Results
                 $returnValue->isSuccess = false;
                 return $returnValue;
             }
-            ConnectorApi::sendAck($returnValue->resultsGuid, true, ['']);
+            ConnectorApi::sendAck($returnValue->resultsGuid, true, NackMessages::staffRejection(''));
             return $returnValue;
         }
         if (!$this->matchLab($hl7, $send_account, $recv_account, $lab_app, $lab_npi)) {
@@ -133,46 +187,58 @@ class ReceiveHl7Results
         // Do a dry run of its contents and check for errors and match requests.
         $tmp = $this->receiveHl7Results($hl7, $info['match'], $ppid, $direction, true, $patientId);
         $returnValue->resultsParseMsg .= "Lab matched account $send_account. Results Dry Run Parse for Errors: ";
+        $returnValue->resultsParseMsg .= $tmp['mssgs'] ? print_r($tmp['mssgs'], true) : "None";
 
-        if ($tmp['mssgs']) {
-            $returnValue->resultsParseMsg .=  print_r($tmp['mssgs'], true);
-            //should we say there are errors here an nack it?
-            ConnectorApi::sendAck($returnValue->resultsGuid, true, [$tmp['mssgs']]);
-            $returnValue->message = "No Lab Match Account: $send_account\n";
+        $dryRun = ResultsAckPolicy::afterDryRun($tmp);
+        if ($dryRun === ResultsAckPolicy::REJECT) {
+            // The HL7 itself is malformed: reject it back to the lab.
+            // ErrorMessages is a list of strings, so send the messages themselves, not an array of them. Each is labelled
+            // "parse:" so the Labs API sends DORN code 1001.
+            $parseErrors = ResultsAckPolicy::messages($tmp);
+            ConnectorApi::sendAck($returnValue->resultsGuid, true, NackMessages::parseErrors($parseErrors));
+            $returnValue->message = xl('The results could not be parsed, so they were not imported and were rejected back to the lab') . ': '
+                . implode('; ', $parseErrors);
             $returnValue->isSuccess = false;
             return $returnValue;
-        } else {
-            $returnValue->resultsParseMsg .= "None";
+        }
+        if ($dryRun === ResultsAckPolicy::LEAVE_PENDING) {
+            // Something in this OpenEMR stops the import (setup, a missing order, ...). That isn't the lab's
+            // fault, so don't reject: leave the results pending at DORN to retrieve once it's fixed.
+            $returnValue->message = xl('The results were not imported. They are still pending at the lab; fix the problem and retrieve them again') . ': '
+                . implode('; ', ResultsAckPolicy::messages($tmp));
+            $returnValue->isSuccess = false;
+            return $returnValue;
         }
 
         // Now the money shot - not a dry run.
-        $returnValue->resultsParseMsg .= "Lab matched account $send_account. Results Parse for Errors: ";
         $tmp = $this->receiveHl7Results($hl7, $info['match'], $ppid, $direction, false, $patientId);
-        if ($tmp['mssgs']) {
-            $returnValue->resultsParseMsg .=  print_r($tmp['mssgs'], true);
-        } else {
-            $returnValue->resultsParseMsg .= "None";
+        $returnValue->resultsParseMsg = $tmp['mssgs'];
+
+        if (ResultsAckPolicy::afterImport($tmp) !== ResultsAckPolicy::ACK) {
+            // The import stopped part way (e.g. a document couldn't be saved), so the results aren't fully
+            // filed. Don't ACK: they stay pending at DORN and can be retrieved again.
+            $returnValue->message = xl('The results could not be filed. They are still pending at the lab; fix the problem and retrieve them again') . ': '
+                . implode('; ', ResultsAckPolicy::messages($tmp));
+            $returnValue->isSuccess = false;
+            return $returnValue;
         }
 
-        $returnValue->resultsParseMsg = $tmp['mssgs'];
-        if (empty($tmp['fatal']) && empty($tmp['needmatch'])) {
-            // It worked, archive and delete the file.
-            $fh = fopen("$prpath/$file", 'w');
-            if ($fh) {
-                $hl7_crypt = $this->hl7Crypt($hl7);
-                fwrite($fh, $hl7_crypt);
-                fclose($fh);
-                $log .= "Success Saved Results to: $file\n";
-            } else {
-                $returnValue->message = "Success but Couldn't Save File: $file\n";
-                $returnValue->isSuccess = true;
-                $returnValue->message .= xl('Cannot create file') . ' "' . "$prpath/$file" . '"';
-                return $returnValue;
-            }
-        }
-        $returnValue->isSuccess = true;
-        $returnValue->message .= "Complete";
+        // The results are filed, so ACK them whatever happens to the archive copy: leaving them pending
+        // would import them a second time on the next retrieve.
         ConnectorApi::sendAck($returnValue->resultsGuid, false, null);
+        $returnValue->isSuccess = true;
+
+        $fh = fopen("$prpath/$file", 'w');
+        if ($fh) {
+            $hl7_crypt = $this->hl7Crypt($hl7);
+            fwrite($fh, $hl7_crypt);
+            fclose($fh);
+            $log .= "Success Saved Results to: $file\n";
+            $returnValue->message .= "Complete";
+        } else {
+            $returnValue->message .= xl('Complete, but the archive copy could not be saved') . ': '
+                . xl('Cannot create file') . ' "' . "$prpath/$file" . '"';
+        }
         return $returnValue;
     }
     private function validatePaths($prpath)
@@ -201,7 +267,7 @@ class ReceiveHl7Results
         $arep = [];
 
         if (!str_starts_with((string) $hl7, 'MSH')) {
-            return $this->rhl7LogMsg(xl('Input does not begin with a MSH segment'), true);
+            return $this->rhl7LogMsg(xl('Input does not begin with a MSH segment'), true, true);
         }
 
         // This array holds everything to be written to the database.
@@ -332,7 +398,7 @@ class ReceiveHl7Results
                 } elseif (strstr($a[8], "ORU")) { // Labcorp does not send trigger
                     $msgtype = 'ORU';
                 } else {
-                    return $this->rhl7LogMsg(xl('MSH.8 message type is not supported') . ": '" . $a[8] . "'", true);
+                    return $this->rhl7LogMsg(xl('MSH.8 message type is not supported') . ": '" . $a[8] . "'", true, true);
                 }
 
                 $in_message_id = $a[9];
@@ -688,7 +754,9 @@ class ReceiveHl7Results
                         $lkup = $this->lookupTestCode($lab_id, $in_procedure_code);
                         $code_type = ($lkup['procedure_type'] ?? '') ? trim($lkup['procedure_type']) : '';
                         $code_transport = ($lkup['transport'] ?? '') ? trim($lkup['transport']) : '';
-                        $pcrow = QueryUtils::inTransaction(function () use ($in_orderid, $in_procedure_code, $in_procedure_name, $code_type, $code_transport, $pcquery, $pcqueryargs) {
+                        // sqlBeginTrans and friends exist on every supported line; QueryUtils::inTransaction is not on 7.x.
+                        sqlBeginTrans();
+                        try {
                             $procedure_order_seq = sqlQuery(
                                 <<<'SQL'
                                 SELECT IFNULL(MAX(procedure_order_seq), 0) + 1 AS increment
@@ -717,8 +785,12 @@ class ReceiveHl7Results
                                     $code_transport,
                                 ]
                             );
-                            return sqlQuery($pcquery, $pcqueryargs);
-                        });
+                            $pcrow = sqlQuery($pcquery, $pcqueryargs);
+                            sqlCommitTrans();
+                        } catch (\Throwable $txError) {
+                            sqlRollbackTrans();
+                            throw $txError;
+                        }
                     } else {
                         // Dry run, make a dummy procedure_order_code row.
                         $pcrow = [
@@ -808,7 +880,7 @@ class ReceiveHl7Results
                     if ($tmp[4] != 'EMBEDDED DOCUMENT') { // an OBX indicating a document in next Seg ZEF so pass this by.
                         $data = $this->rhl7DecodeData($tmp[3], $tmp[4]);
                         if ($data === false) {
-                            return $this->rhl7LogMsg(xl('Invalid encapsulated data encoding type') . ': ' . $tmp[3]);
+                            return $this->rhl7LogMsg(xl('Invalid encapsulated data encoding type') . ': ' . $tmp[3], true, true);
                         }
                         if (!$dryrun) {
                             $d = new Document();
@@ -817,7 +889,10 @@ class ReceiveHl7Results
                                 $results_category_id, // TBD: Make sure not 0
                                 $filename,
                                 $this->rhl7MimeType($fileext),
-                                $data
+                                $data,
+                                '',
+                                1,
+                                $this->runAsUserId // 0: the session user
                             );
                             if ($rc) {
                                 return $this->rhl7LogMsg($rc);
@@ -895,7 +970,7 @@ class ReceiveHl7Results
 
                     $mdm_text .= $this->rhl7Text($a[5]);
                 } else {
-                    return $this->rhl7LogMsg(xl('Unsupported MDM OBX result type') . ': ' . $a[2]);
+                    return $this->rhl7LogMsg(xl('Unsupported MDM OBX result type') . ': ' . $a[2], true, true);
                 }
             } elseif ('ZEF' == $a[0] && 'ORU' == $msgtype) {
                 // ZEF segment is treated like an OBX with an embedded Base64-encoded PDF.
@@ -908,7 +983,7 @@ class ReceiveHl7Results
                 $filename = date("Ymd_His") . '_orderid_' . $in_orderid . '.' . $fileext;
                 $data = $this->rhl7DecodeData('Base64', $a[2]);
                 if ($data === false) {
-                    return $this->rhl7LogMsg(xl('ZEF segment internal error'));
+                    return $this->rhl7LogMsg(xl('ZEF segment internal error'), true, true);
                 }
 
                 if (!$dryrun) {
@@ -918,7 +993,10 @@ class ReceiveHl7Results
                         $results_category_id, // TBD: Make sure not 0
                         $filename,
                         $this->rhl7MimeType($fileext),
-                        $data
+                        $data,
+                        '',
+                        1,
+                        $this->runAsUserId // 0: the session user
                     );
                     if ($rc) {
                         return $this->rhl7LogMsg($rc);
@@ -957,7 +1035,7 @@ class ReceiveHl7Results
                     $amain[$alast]['res'][0]['facility'] .= $performingOrganization . $commentdelim;
                 }
             } else {
-                return $this->rhl7LogMsg(xl('Segment name') . " '{$a[0]}' " . xl('is misplaced or unknown'));
+                return $this->rhl7LogMsg(xl('Segment name') . " '{$a[0]}' " . xl('is misplaced or unknown'), true, true);
             }
         }
 
@@ -1062,17 +1140,24 @@ class ReceiveHl7Results
     }
 
 
-    private function rhl7LogMsg($msg, $fatal = true)
+    /**
+     * Record a parser message. $parseError marks a fatal message as a fault in the HL7 itself
+     * (bad framing, unsupported message type, unknown segment, undecodable data), the only kind
+     * that rejects the result back to the lab; any other fatal leaves it pending (ResultsAckPolicy).
+     */
+    private function rhl7LogMsg($msg, $fatal = true, $parseError = false)
     {
         global $rhl7_return;
         if ($fatal) {
             $rhl7_return['mssgs'][] = '*' . $msg;
             $rhl7_return['fatal'] = true;
-            $session = SessionWrapperFactory::getInstance()->getActiveSession();
-            EventAuditLogger::getInstance()->newEvent(
+            if ($parseError) {
+                $rhl7_return['parseError'] = true;
+            }
+            AuditLoggerCompat::logger()->newEvent(
                 "lab-results-error",
-                $session->get('authUser'),
-                $session->get('authProvider'),
+                $this->actingUsername(),
+                SessionCompat::get('authProvider'),
                 0,
                 $msg
             );
@@ -1149,7 +1234,7 @@ class ReceiveHl7Results
             $mdm_docname .= preg_replace('/[^0-9]/', '', (string) $mdm_datetime);
             $filename = $mdm_docname . '.txt';
             $d = new Document();
-            $rc = $d->createDocument($patient_id, $mdm_category_id, $filename, 'text/plain', $mdm_text);
+            $rc = $d->createDocument($patient_id, $mdm_category_id, $filename, 'text/plain', $mdm_text, '', 1, $this->runAsUserId);
             if (!$rc) {
                 $this->rhl7LogMsg(xl('Document created') . ": $filename", false);
                 if ($provider) {
@@ -1543,8 +1628,7 @@ class ReceiveHl7Results
             return;
         }
 
-        $session = SessionWrapperFactory::getInstance()->getActiveSession();
-        $authUser = $session->get('authUser');
+        $authUser = $this->actingUsername();
         $message_sender = $authUser;
         $message_group = 'Default';
         $authorized = '0';

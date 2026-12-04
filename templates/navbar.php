@@ -56,13 +56,19 @@ $isAuth = AclMain::aclCheckCore('admin', 'users') ?? false;
             } ?>" >
                 <a class="nav-link" href="results.php"><?php echo xlt("Results"); ?></a>
             </li>
+            <?php if ($isAuth) { ?>
             <li class="nav-item <?php
             if ($tab == "routes") {
                 echo "active";
             } ?>" >
                 <a class="nav-link" href="routes.php"><?php echo xlt("Route List"); ?></a>
             </li>
-            <?php if ($isAuth) { ?>
+            <li class="nav-item <?php
+            if ($tab == "setup") {
+                echo "active";
+            } ?>">
+                <a class="nav-link" href="setup.php"><?php echo xlt("Setup"); ?></a>
+            </li>
             <li class="nav-item <?php
             if ($tab == "connectivity") {
                 echo "active";
@@ -73,3 +79,4 @@ $isAuth = AclMain::aclCheckCore('admin', 'users') ?? false;
         </ul>
     </div>
 </nav>
+<?php require __DIR__ . '/environment_banner.php'; ?>

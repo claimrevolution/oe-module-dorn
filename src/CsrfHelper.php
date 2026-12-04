@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace OpenEMR\Modules\Dorn;
 
 use OpenEMR\Common\Csrf\CsrfUtils;
+use OpenEMR\Modules\Dorn\Compat\SessionCompat;
 use ReflectionMethod;
 
 final class CsrfHelper
@@ -51,14 +52,12 @@ final class CsrfHelper
     }
 
     /**
-     * Return the active session on 8.x, null on 7.x.
+     * Return master's active Symfony session, null on 8.0.x and 7.x. Only master's CsrfUtils
+     * takes a session, and 8.0.x's SessionWrapperFactory has no getActiveSession().
      */
     private static function getSession(): mixed
     {
-        if (class_exists(\OpenEMR\Common\Session\SessionWrapperFactory::class)) {
-            return \OpenEMR\Common\Session\SessionWrapperFactory::getInstance()->getActiveSession();
-        }
-        return null;
+        return SessionCompat::activeSymfonySession();
     }
 
     public static function collectCsrfToken(string $subject = 'default'): string

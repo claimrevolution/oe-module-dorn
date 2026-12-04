@@ -22,6 +22,8 @@ use OpenEMR\Core\Header;
 use OpenEMR\Modules\Dorn\AddressBookAddEdit;
 use OpenEMR\Modules\Dorn\ConnectorApi;
 use OpenEMR\Modules\Dorn\DisplayHelper;
+use OpenEMR\Modules\Dorn\DornEnvironment;
+use OpenEMR\Modules\Dorn\DornEnvironmentService;
 use OpenEMR\Modules\Dorn\LabRouteSetup;
 use OpenEMR\Modules\Dorn\models\CreateRouteFromPrimaryViewModel;
 
@@ -29,7 +31,6 @@ if (!AclMain::aclCheckCore('admin', 'users')) {
     AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/users: Edit/Add Procedure Provider", xl("Edit/Add Procedure Provider"));
 }
 
-$labGuid = "";
 $message = "";
 
 if (!empty($_REQUEST)) {
@@ -37,11 +38,24 @@ if (!empty($_REQUEST)) {
         CsrfUtils::csrfNotVerified();
     }
 }
+// Keep the lab and the EULA requirement on POST too, so a failed save re-renders the same form
+// and can be retried.
+$labGuid = (string) ($_POST['form_labGuid'] ?? $_REQUEST['labGuid'] ?? '');
+$isEula = ($_REQUEST['isEula'] ?? '') === 'true';
+
 if (!empty($_POST)) {
     //lets lookup the lab information we want to add a route for!
     $routeData = CreateRouteFromPrimaryViewModel::loadByPost($_POST);
-    $apiResponse = ConnectorApi::createRoute($routeData); //create the route on dorn, we have all we need to do so
-    if (is_object($apiResponse) && !empty($apiResponse->isSuccess)) {
+    $eulaMissing = $isEula && !$routeData->eulaAcceptance;
+    // A route made with a key on the other DORN environment than the local setup would mix the two.
+    $environmentMismatch = DornEnvironmentService::mismatchedSetup();
+    //create the route on dorn, we have all we need to do so
+    $apiResponse = ($eulaMissing || $environmentMismatch !== null) ? null : ConnectorApi::createRoute($routeData);
+    if ($environmentMismatch !== null) {
+        $message = xl(DornEnvironment::mismatchMessage($environmentMismatch)) . ' ' . xl("The route was not created.");
+    } elseif ($eulaMissing) {
+        $message = xl("You must accept the End User License Agreement to create this route.");
+    } elseif (is_object($apiResponse) && !empty($apiResponse->isSuccess)) {
         $labData = ConnectorApi::getLab($routeData->labGuid);
         if (!is_object($labData)) {
             // The route was created on DORN but we couldn't load the lab details to
@@ -59,11 +73,15 @@ if (!empty($_POST)) {
             }
 
             //we've added this lab to the address book here.
-            $uid = AddressBookAddEdit::createOrUpdateRecordInAddressBook($uid, $labData->name, $labData->address1, $labData->address2, $labData->city, $labData->state, $labData->zipCode, $labData->Website, $labData->phoneNumber, $labData->faxNumber, $note);
+            $uid = AddressBookAddEdit::createOrUpdateRecordInAddressBook($uid, $labData->name, $labData->address1, $labData->address2, $labData->city, $labData->state, $labData->zipCode, $labData->webSite ?? '', $labData->phoneNumber, $labData->faxNumber, $note);
             $ppid = LabRouteSetup::createUpdateProcedureProviders($ppid, $labData->name, $routeData->npi, $labData->labGuid, $uid, $routeData->labAccountNumber);
 
             //lets add/update to the new dorn route table
-            $isLabSetup = LabRouteSetup::createDornRoute($apiResponse->labName, $apiResponse->routeGuid, $apiResponse->labGuid, $ppid, $uid, $labData->textLineBreakCharacter, $routeData->labAccountNumber);
+            $routeEnvironment = DornEnvironmentService::current()->environment;
+            $isLabSetup = LabRouteSetup::createDornRoute($apiResponse->labName, $apiResponse->routeGuid, $apiResponse->labGuid, $ppid, $uid, $labData->textLineBreakCharacter, $routeData->labAccountNumber, $routeEnvironment);
+            if ($isLabSetup) {
+                DornEnvironmentService::recordRouteEnvironment($routeEnvironment);
+            }
             $message = $isLabSetup ? xl("Lab has been setup") : xl("Failure creating route!");
         }
     } else {
@@ -71,13 +89,7 @@ if (!empty($_POST)) {
             ? $apiResponse->responseMessage
             : xl("Error creating route — no information came back from the lab service.");
     }
-} else {
-    if (!empty($_GET)) {
-        $labGuid = $_REQUEST['labGuid'] ?? '';
-    }
 }
-
-$isEula = ($_GET['isEula'] ?? false) == 'true';
 
 $primaryInfos = ConnectorApi::getPrimaryInfos('');
 if (!is_iterable($primaryInfos)) {
@@ -108,10 +120,11 @@ if (!is_iterable($primaryInfos)) {
     </style>
 </head>
 <body class="container-fluid">
-    <form method='post' name='theform' action="route_edit.php?labGuid=<?php echo attr_url($labGuid); ?>&csrf_token_form=<?php echo CsrfHelper::collectCsrfToken(); ?>">
+    <form method='post' name='theform' action="route_edit.php?labGuid=<?php echo attr_url($labGuid); ?>&isEula=<?php echo $isEula ? 'true' : 'false'; ?>&csrf_token_form=<?php echo attr_url(CsrfHelper::collectCsrfToken()); ?>">
         <div class="row">
             <div class="col-sm-12">
                 <h2><?php echo xlt("DORN Lab Route Configuration") ?></h2>
+                <?php require __DIR__ . '/../templates/environment_banner.php'; ?>
                 <input type="hidden" name="csrf_token_form" value="<?php echo CsrfHelper::collectCsrfToken(); ?>" />
                 <input type="hidden" name="form_labGuid" value="<?php echo attr($labGuid); ?>" />
             </div>
@@ -187,22 +200,13 @@ if (!is_iterable($primaryInfos)) {
             <div class="row">
                 <div class="col-md-6">
                     <div class="form-group">
-                        <label for="form_eulaAcceptanceDateTimeUtc"><?php echo xlt("EULA Acceptance Date & Time (UTC)") ?> <span class="required-field">*</span>:</label>
-                        <input type="text" class="form-control" id="form_eulaAcceptanceDateTimeUtc" name="form_eulaAcceptanceDateTimeUtc"
-                            value="<?php echo isset($_POST['form_eulaAcceptanceDateTimeUtc']) ? attr($_POST['form_eulaAcceptanceDateTimeUtc']) : date('Y-m-d\TH:i:s.v\Z') ?>"
-                            required/>
-                        <small class="form-text text-muted"><?php echo xlt("Date and time when the EULA was accepted (UTC timezone)") ?></small>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <div class="form-group">
                         <div class="form-check mt-4">
-                            <input class="form-check-input" type="checkbox" checked id="form_eulaAcceptance" name="form_eulaAcceptance" required>
+                            <input class="form-check-input" type="checkbox" id="form_eulaAcceptance" name="form_eulaAcceptance" value="1" required>
                             <label class="form-check-label" for="form_eulaAcceptance">
                                 <strong><?php echo xlt("I accept the End User License Agreement") ?> <span class="required-field">*</span></strong>
                             </label>
                         </div>
-                        <small class="form-text text-muted"><?php echo xlt("You must accept the EULA to proceed with route creation") ?></small>
+                        <small class="form-text text-muted"><?php echo xlt("You must accept the EULA to proceed with route creation. The acceptance time is recorded when you save.") ?></small>
                     </div>
                 </div>
             </div>
@@ -227,7 +231,7 @@ if (!is_iterable($primaryInfos)) {
                 <button type="submit" name="SubmitButton" class="btn btn-primary btn-save">
                     <?php echo xlt("Create Lab Route") ?>
                 </button>
-                <button type="button" class="btn btn-secondary btn-cancel ml-2" onclick="window.close();">
+                <button type="button" class="btn btn-secondary btn-cancel ml-2" onclick="dlgclose();">
                     <?php echo xlt("Cancel") ?>
                 </button>
                 <?php if (!empty($message)) { ?>

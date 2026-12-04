@@ -16,6 +16,8 @@ class ApiResponseViewModel
 {
     public $isSuccess = false;
     public $responseMessage = "";
+    /** Set by ConnectorApi only (never on the wire): the call gave up waiting, so the Labs API may still have done the work. */
+    public $timedOut = false;
     public function __construct()
     {
     }

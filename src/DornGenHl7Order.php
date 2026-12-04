@@ -12,8 +12,8 @@
 
 namespace OpenEMR\Modules\Dorn;
 
-use OpenEMR\Common\Logging\EventAuditLogger;
-use OpenEMR\Common\Session\SessionWrapperFactory;
+use OpenEMR\Modules\Dorn\Compat\AuditLoggerCompat;
+use OpenEMR\Modules\Dorn\Compat\SessionCompat;
 
 class DornGenHl7Order extends GenHl7OrderBase
 {
@@ -245,7 +245,7 @@ class DornGenHl7Order extends GenHl7OrderBase
                     $days = $answer % 7;
                     $answer = $weeks . 'wks ' . $days . 'days';
                 }
-                $out .= $this->createObx(++$cntDx, $datatype, $qrow['tips'], $answer, "", "", "F", "", "", "");
+                $out .= $this->createObx(++$cntDx, $datatype, self::questionIdentifier($qcode, (string) ($qrow['question_text'] ?? '')), $answer, "", "", "F", "", "", "");
             }
 
             $vvalue = strtoupper((string) $_REQUEST['form_specimen_fasting']) === 'YES' ? "Y" : "N";
@@ -272,6 +272,18 @@ class DornGenHl7Order extends GenHl7OrderBase
     an individual OBX segment nested beneath the OBR segment of the corresponding
     ordered test or imaging service.
     */
+    /**
+     * OBX-3 for an order-entry answer: the question code (DORN's questionCode, as the compendium
+     * install stores it), the question text and "L" (a local code). DORN refuses an answer whose
+     * OBX-3 is empty ("Missing required field OBX-3") or names the lab's own question code.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public static function questionIdentifier(string $questionCode, string $questionText): array
+    {
+        return [$questionCode, $questionText, 'L'];
+    }
+
     private function createObx($setId, $valueType, $observationIdent, $observationValue, $units, $interpretationCodes, $observationResultStatus, $producersReference, $observationType, $observationValueAbsentReason)
     {
         $fields = [
@@ -708,6 +720,35 @@ class DornGenHl7Order extends GenHl7OrderBase
      * @param string  $out  The HL7 text to be sent.
      * @return string         Error text, or empty if no errors.
      */
+    /**
+     * Why an order through this route must not go out ('' when it may): the route was retired, or
+     * it was set up in the other DORN environment than the key's, or the setup as a whole still
+     * belongs to the other environment. An unknown environment never blocks.
+     *
+     * @param array<string, mixed> $route the procedure_providers + mod_dorn_routes row
+     */
+    private static function environmentBlock(array $route): string
+    {
+        if (!empty($route['retired_at'])) {
+            return xl('This lab route was retired when the DORN setup moved to another DORN environment. Choose a current lab for the order.');
+        }
+        $current = DornEnvironmentService::current();
+        if (!$current->isKnown()) {
+            return '';
+        }
+        $routeEnvironment = DornEnvironment::parse($route['dorn_environment'] ?? null);
+        if (DornEnvironment::isMismatch($current->environment, $routeEnvironment)) {
+            return xl('This lab route was set up on') . ' ' . xl(DornEnvironment::dornName((string) $routeEnvironment)) . ', '
+                . xl('but your DORN key is now on') . ' ' . xl(DornEnvironment::dornName((string) $current->environment)) . '. '
+                . xl('The order was not sent.');
+        }
+        $mismatch = DornEnvironmentService::mismatchedSetup();
+        if ($mismatch !== null) {
+            return xl(DornEnvironment::mismatchMessage($mismatch)) . ' ' . xl('The order was not sent.');
+        }
+        return '';
+    }
+
     public function sendHl7Order($ppid, $orderId, $out)
     {
         $responseMessage = "";
@@ -734,13 +775,18 @@ class DornGenHl7Order extends GenHl7OrderBase
         }
 
         $d0 = "\r";
+        $environmentTracked = DornSchema::ensure();
         $ppSql = "SELECT * FROM procedure_providers AS pp
             INNER JOIN mod_dorn_routes AS mdr ON
                 pp.ppid = mdr.ppid
-            WHERE pp.ppid = ?";
+            WHERE pp.ppid = ?" . ($environmentTracked ? " ORDER BY mdr.retired_at IS NOT NULL" : "");
         $pprow = sqlQuery($ppSql, [$ppid]);
         if (empty($pprow)) {
             return xl('Procedure provider') . " $ppid " . xl('not found');
+        }
+        $environmentBlock = $environmentTracked ? self::environmentBlock($pprow) : '';
+        if ($environmentBlock !== '') {
+            return $environmentBlock;
         }
 
         $labGuid = $pprow['lab_guid'];
@@ -775,9 +821,8 @@ class DornGenHl7Order extends GenHl7OrderBase
             }
         }
 
-        $session = SessionWrapperFactory::getInstance()->getActiveSession();
         // Falling through to here indicates success.
-        EventAuditLogger::getInstance()->newEvent("proc_order_xmit", $session->get('authUser'), $session->get('authProvider'), 1, "ID: $msgid Protocol: $protocol Host: DORN");
+        AuditLoggerCompat::logger()->newEvent("proc_order_xmit", SessionCompat::get('authUser'), SessionCompat::get('authProvider'), 1, "ID: $msgid Protocol: $protocol Host: DORN");
         return $responseMessage;
     }
 }
