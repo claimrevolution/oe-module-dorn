@@ -1,3 +1,13 @@
+# 2.0.1
+- **Order status follows the order.** A successful send moves the order from
+  Pending to **Routed**, and once every test on it has a final or corrected
+  result filed (by Retrieve or automatic import), the order is **Complete**.
+  Nothing moves an order backwards, and a Complete or Canceled order is never
+  changed. Orders sent before 2.0.1 keep their status until their next result.
+- **Send Test** on the Notifications card now says when it ran ("Test sent at
+  20:07:20 UTC: …"), so a second click visibly does something. It used to show
+  the same message as Turn On.
+
 # 2.0.0
 **Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer
 accepts B2C tokens, so after upgrading each site must upload a ZITADEL key before

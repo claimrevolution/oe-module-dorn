@@ -814,6 +814,7 @@ class DornGenHl7Order extends GenHl7OrderBase
                 // Preserve prior behavior: the success response object carries the
                 // order details the caller records.
                 $responseMessage = $response;
+                OrderProgress::markSent((int) $orderId);
             } else {
                 $responseMessage = (is_object($response) && !empty($response->responseMessage))
                     ? $response->responseMessage
