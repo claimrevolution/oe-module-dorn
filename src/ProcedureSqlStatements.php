@@ -61,7 +61,7 @@ class ProcedureSqlStatements
     public static function getProcedureAnswers($labId, $procedureCode, $orderId, $procOrderSeq)
     {
         $qres = sqlStatement("SELECT " .
-            "a.question_code, a.answer, q.fldtype , q.tips " .
+            "a.question_code, a.answer, q.fldtype, q.tips, q.question_text " .
             "FROM procedure_answers AS a " .
             "LEFT JOIN procedure_questions AS q ON " .
             "q.lab_id = ? " .

@@ -245,7 +245,7 @@ class DornGenHl7Order extends GenHl7OrderBase
                     $days = $answer % 7;
                     $answer = $weeks . 'wks ' . $days . 'days';
                 }
-                $out .= $this->createObx(++$cntDx, $datatype, $qrow['tips'], $answer, "", "", "F", "", "", "");
+                $out .= $this->createObx(++$cntDx, $datatype, self::questionIdentifier($qcode, (string) ($qrow['question_text'] ?? '')), $answer, "", "", "F", "", "", "");
             }
 
             $vvalue = strtoupper((string) $_REQUEST['form_specimen_fasting']) === 'YES' ? "Y" : "N";
@@ -272,6 +272,18 @@ class DornGenHl7Order extends GenHl7OrderBase
     an individual OBX segment nested beneath the OBR segment of the corresponding
     ordered test or imaging service.
     */
+    /**
+     * OBX-3 for an order-entry answer: the lab's question code, the question text and "L" (a local
+     * code), the form DORN checks answers against the compendium with. DORN refuses an answer whose
+     * OBX-3 is empty ("Missing required field OBX-3").
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    public static function questionIdentifier(string $questionCode, string $questionText): array
+    {
+        return [$questionCode, $questionText, 'L'];
+    }
+
     private function createObx($setId, $valueType, $observationIdent, $observationValue, $units, $interpretationCodes, $observationResultStatus, $producersReference, $observationType, $observationValueAbsentReason)
     {
         $fields = [

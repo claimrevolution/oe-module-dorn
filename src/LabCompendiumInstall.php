@@ -173,14 +173,13 @@ class LabCompendiumInstall
 
     public static function loadAoe($aoe, $lab_id, $aoeCount, $pcode)
     {
-        $fldtype = LabCompendiumInstall::getQuestionType($aoe->questionType);
+        ['fldtype' => $fldtype, 'options' => $options, 'tips' => $tips] = LabCompendiumInstall::questionFields($aoe);
         $qcode = $aoe->originalQuestionCode;
         $question = $aoe->question;
         $required = empty($aoe->answerRequired) ? 0 : 1;
         $activity = 1;
         // 0 lets OpenEMR's order form use its default text length (255); a fixed 15 cut answers short.
         $maxSize = 0;
-        $options = LabCompendiumInstall::formatAnswers($aoe->answers ?? [], $aoe->verboseAnswers ?? []) ?: null;
 
         // check for existing record
         $qrow = sqlQuery(
@@ -204,7 +203,7 @@ class LabCompendiumInstall
                     $question,
                     $fldtype,
                     $required,
-                    "",
+                    $tips,
                     $activity,
                     $options,
                     $maxSize
@@ -218,7 +217,7 @@ class LabCompendiumInstall
                     $question,
                     $fldtype,
                     $required,
-                    "",
+                    $tips,
                     $activity,
                     $options,
                     $maxSize,
@@ -250,22 +249,49 @@ class LabCompendiumInstall
         return trim(str_replace([':', ';'], [' -', ','], $value));
     }
 
+    /**
+     * How one DORN question is stored in procedure_questions. OpenEMR's order form draws fldtype T as a
+     * text box, M as checkboxes, and S (anything it doesn't know) as radio buttons, or a drop-down for
+     * more than 5 options; it shows tips as the box's hint.
+     *
+     * @return array{fldtype: string, options: ?string, tips: string}
+     */
+    public static function questionFields(object $aoe): array
+    {
+        $type = (string) ($aoe->questionType ?? '');
+        $answers = $aoe->answers ?? [];
+        $verbose = $aoe->verboseAnswers ?? [];
+        $fldtype = self::getQuestionType($type);
+
+        if ($type === 'Yes/No' && empty($answers)) {
+            $answers = ['Yes', 'No'];
+        }
+        if ($type === 'Formatted Input') {
+            // DORN sends the input mask (e.g. ###.##) as the only "answer": it's a hint, not a choice.
+            $format = trim(implode(' ', array_map(strval(...), $answers)));
+            return ['fldtype' => 'T', 'options' => null, 'tips' => $format === '' ? '' : 'Format: ' . $format];
+        }
+        if ($fldtype === 'T') {
+            return ['fldtype' => 'T', 'options' => null, 'tips' => ''];
+        }
+        return ['fldtype' => $fldtype, 'options' => self::formatAnswers($answers, $verbose) ?: null, 'tips' => ''];
+    }
+
     public static function getQuestionType($questionType)
     {
-        /*
-        text field = T
-        numeric field = N
-        Date field = D
-        Gestational age in weeks and days. = G
-        List of Check boxes = M
-        Radio buttons or drop-list, depending on the number of choices. = anything else (maybe S) for a single select
-        */
         return match ($questionType) {
-            'Free Text' => 'T',
-            'List' => 'S',
+            'Free Text', 'Formatted Input' => 'T',
+            'List', 'Yes/No' => 'S',
             'Multi-Select List' => 'M',
-            default => 'T',
+            default => self::unknownQuestionType((string) $questionType),
         };
+    }
+
+    private static function unknownQuestionType(string $questionType): string
+    {
+        // Still askable as free text, but logged so a new DORN type gets mapped properly.
+        error_log('DORN compendium: unknown AOE question type "' . $questionType . '", loaded as free text');
+        return 'T';
     }
 
     /**

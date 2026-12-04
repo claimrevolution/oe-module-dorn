@@ -41,7 +41,69 @@ final class LabCompendiumInstallTest extends TestCase
     {
         self::assertSame('T', LabCompendiumInstall::getQuestionType('Free Text'));
         self::assertSame('S', LabCompendiumInstall::getQuestionType('List'));
+        self::assertSame('S', LabCompendiumInstall::getQuestionType('Yes/No'));
+        self::assertSame('T', LabCompendiumInstall::getQuestionType('Formatted Input'));
         self::assertSame('M', LabCompendiumInstall::getQuestionType('Multi-Select List'));
-        self::assertSame('T', LabCompendiumInstall::getQuestionType('Something New'));
+        self::assertSame('T', @LabCompendiumInstall::getQuestionType('Something New'));
+    }
+
+    /**
+     * The five questions DORN's AutoLab test compendium sends, as the Labs API returned them.
+     */
+    public function testAutoLabQuestions(): void
+    {
+        self::assertSame(
+            ['fldtype' => 'T', 'options' => null, 'tips' => ''],
+            LabCompendiumInstall::questionFields(self::aoe('Free Text', []))
+        );
+        self::assertSame(
+            ['fldtype' => 'S', 'options' => 'Yes:Yes;No:No;', 'tips' => ''],
+            LabCompendiumInstall::questionFields(self::aoe('Yes/No', ['Yes', 'No']))
+        );
+        self::assertSame(
+            ['fldtype' => 'S', 'options' => 'blue:blue;yellow:yellow;green:green;', 'tips' => ''],
+            LabCompendiumInstall::questionFields(self::aoe('List', ['blue', 'yellow', 'green']))
+        );
+        self::assertSame(
+            ['fldtype' => 'T', 'options' => null, 'tips' => 'Format: ###.##'],
+            LabCompendiumInstall::questionFields(self::aoe('Formatted Input', ['###.##']))
+        );
+        self::assertSame(
+            ['fldtype' => 'M', 'options' => 'Assur:Assur;Nineveh:Nineveh;', 'tips' => ''],
+            LabCompendiumInstall::questionFields(self::aoe('Multi-Select List', ['Assur', 'Nineveh']))
+        );
+    }
+
+    public function testYesNoWithoutAnswersStillOffersYesAndNo(): void
+    {
+        self::assertSame('Yes:Yes;No:No;', LabCompendiumInstall::questionFields(self::aoe('Yes/No', []))['options']);
+    }
+
+    public function testFormattedInputWithoutAFormatHasNoHint(): void
+    {
+        self::assertSame(
+            ['fldtype' => 'T', 'options' => null, 'tips' => ''],
+            LabCompendiumInstall::questionFields(self::aoe('Formatted Input', []))
+        );
+    }
+
+    public function testFreeTextIgnoresAnyAnswersDornSends(): void
+    {
+        self::assertNull(LabCompendiumInstall::questionFields(self::aoe('Free Text', ['x']))['options']);
+    }
+
+    /**
+     * @param list<string> $answers
+     */
+    private static function aoe(string $type, array $answers): object
+    {
+        return (object) [
+            'originalQuestionCode' => 'Q',
+            'question' => 'Question?',
+            'questionType' => $type,
+            'answerRequired' => false,
+            'answers' => $answers,
+            'verboseAnswers' => [],
+        ];
     }
 }
