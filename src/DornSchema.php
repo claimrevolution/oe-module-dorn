@@ -69,9 +69,6 @@ final class DornSchema
         . "KEY `ix_mod_dorn_webhook_jti_seen` (`seen_at`)"
         . ") ENGINE=InnoDB";
 
-    /** The first version that recorded routes' environments; routes from before it were DORN test routes. */
-    private const ENVIRONMENT_VERSION = 1;
-
     private const SCHEMA_VERSION_KEY = 'schema_version';
 
     private static ?bool $ready = null;
@@ -97,11 +94,6 @@ final class DornSchema
             }
             if (!self::hasColumn(self::ROUTES_TABLE, 'dorn_environment')) {
                 self::addColumn("ALTER TABLE `mod_dorn_routes` ADD COLUMN `dorn_environment` VARCHAR(20) DEFAULT NULL", 'dorn_environment');
-            }
-            if (self::installedVersion() < self::ENVIRONMENT_VERSION) {
-                // Every attempt until the version below is recorded, not only the one that added the column: an
-                // upgrade that stopped after the ALTER would otherwise leave the old routes with no environment,
-                // which never blocks an order. Once recorded, a NULL means a route the Labs API gave no environment for.
                 QueryUtils::sqlStatementThrowException("UPDATE `mod_dorn_routes` SET `dorn_environment` = 'test' WHERE `dorn_environment` IS NULL");
             }
             if (!self::hasColumn(self::ROUTES_TABLE, 'retired_at')) {

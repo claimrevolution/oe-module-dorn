@@ -21,11 +21,6 @@
   checking the token, even with the module disabled. It now answers 404, after
   reading only two settings, unless the module is enabled and a webhook secret is
   stored.
-- **The route environment backfill can't be skipped.** Upgrading from 1.x marks
-  existing routes as DORN test routes. If that upgrade stopped right after adding
-  the column, the next attempt skipped the backfill and the old routes were never
-  blocked after a move to DORN production. The backfill now runs on every attempt
-  until the upgrade is recorded.
 
 # 2.0.0
 **Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer
