@@ -12,6 +12,20 @@
   path component, with anything but letters, digits, `.`, `_` and `-` replaced by `_`,
   so a crafted order number cannot write outside the lab's results directory. This
   is the hardening OpenEMR added to the bundled module in openemr/openemr#15177.
+- **Each test's diagnoses go under its own test.** In an order with several
+  tests, every test's OBR used to carry the diagnoses of all of them, so the lab
+  couldn't tell which diagnosis went with which test. The fix from
+  openemr/openemr#14267.
+- **notify.php touches nothing unless notifications are on.** It needs no
+  OpenEMR login, and it used to create or update the module's tables before
+  checking the token, even with the module disabled. It now answers 404, after
+  reading only two settings, unless the module is enabled and a webhook secret is
+  stored.
+- **The route environment backfill can't be skipped.** Upgrading from 1.x marks
+  existing routes as DORN test routes. If that upgrade stopped right after adding
+  the column, the next attempt skipped the backfill and the old routes were never
+  blocked after a move to DORN production. The backfill now runs on every attempt
+  until the upgrade is recorded.
 
 # 2.0.0
 **Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer

@@ -23,7 +23,8 @@ final class ResultFileNameTest extends TestCase
         yield 'parent traversal' => ['../../../sites/default/sqlconf.php', 'result_sqlconf.php.hl7'];
         yield 'absolute path' => ['/etc/passwd', 'result_passwd.hl7'];
         yield 'dot-dot alone' => ['..', 'result_...hl7'];
-        yield 'backslashes' => ['..\..\x', 'result_.._.._x.hl7'];
+        // basename() splits on backslashes only on Windows; either way the name stays one safe segment.
+        yield 'backslashes' => ['..\..\x', DIRECTORY_SEPARATOR === '\\' ? 'result_x.hl7' : 'result_.._.._x.hl7'];
         yield 'spaces and symbols' => ['A B;C$D', 'result_A_B_C_D.hl7'];
         yield 'null byte' => ['x' . chr(0) . 'y', 'result_x_y.hl7'];
         yield 'missing' => [null, 'result_.hl7'];
