@@ -1,3 +1,11 @@
+# Unreleased
+- **The DORN test backfill can no longer be skipped.** Routes that predate
+  `mod_dorn_routes.dorn_environment` are marked DORN test the first time the module
+  updates its tables. If that update failed, or the request ended right after the column
+  was added, the next request found the column and never marked them, so those routes
+  skipped the environment checks on orders. The backfill now runs until the schema
+  version is recorded, and the version is recorded only after it succeeds.
+
 # 2.0.0
 **Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer
 accepts B2C tokens, so after upgrading each site must upload a ZITADEL key before

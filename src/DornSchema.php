@@ -35,6 +35,9 @@ final class DornSchema
     /** Bump when ensure() learns a new change; installs at this version skip the checks. */
     public const VERSION = 3;
 
+    /** The version that added mod_dorn_routes.dorn_environment. */
+    private const ENVIRONMENT_VERSION = 1;
+
     public const SETTINGS_TABLE = 'mod_dorn_settings';
     public const ROUTES_TABLE = 'mod_dorn_routes';
 
@@ -84,7 +87,8 @@ final class DornSchema
             return self::$ready;
         }
         try {
-            if (self::installedVersion() >= self::VERSION) {
+            $installed = self::installedVersion();
+            if ($installed >= self::VERSION) {
                 return self::$ready = true;
             }
             QueryUtils::sqlStatementThrowException(self::CREATE_SETTINGS);
@@ -94,7 +98,15 @@ final class DornSchema
             }
             if (!self::hasColumn(self::ROUTES_TABLE, 'dorn_environment')) {
                 self::addColumn("ALTER TABLE `mod_dorn_routes` ADD COLUMN `dorn_environment` VARCHAR(20) DEFAULT NULL", 'dorn_environment');
-                QueryUtils::sqlStatementThrowException("UPDATE `mod_dorn_routes` SET `dorn_environment` = 'test' WHERE `dorn_environment` IS NULL");
+            }
+            // Key the backfill on the recorded version, not on whether the column was just added: the
+            // version is written only after every step below succeeds, so a backfill that failed or was
+            // cut off runs again on the next request. Routes created later with an unknown environment
+            // keep their NULL, because by then the version is recorded.
+            if (self::owesEnvironmentBackfill($installed)) {
+                QueryUtils::sqlStatementThrowException(<<<'SQL'
+                    UPDATE `mod_dorn_routes` SET `dorn_environment` = 'test' WHERE `dorn_environment` IS NULL
+                    SQL);
             }
             if (!self::hasColumn(self::ROUTES_TABLE, 'retired_at')) {
                 self::addColumn("ALTER TABLE `mod_dorn_routes` ADD COLUMN `retired_at` DATETIME DEFAULT NULL", 'retired_at');
@@ -112,6 +124,12 @@ final class DornSchema
             error_log('DORN module: could not update its tables, so DORN environment checks and notifications are off: ' . $e->getMessage());
             return self::$ready = false;
         }
+    }
+
+    /** True until a version that includes the 'test' backfill is recorded, so a failed or interrupted backfill runs again. */
+    public static function owesEnvironmentBackfill(int $installedVersion): bool
+    {
+        return $installedVersion < self::ENVIRONMENT_VERSION;
     }
 
     private static function installedVersion(): int
