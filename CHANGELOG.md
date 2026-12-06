@@ -7,6 +7,11 @@
 - **Send Test** on the Notifications card now says when it ran ("Test sent at
   20:07:20 UTC: …"), so a second click visibly does something. It used to show
   the same message as Turn On.
+- **Result files stay in the results directory.** The order number from the Labs API
+  names the saved HL7 file (`result_<order number>.hl7`). It is now cut to its last
+  path component, with anything but letters, digits, `.`, `_` and `-` replaced by `_`,
+  so a crafted order number cannot write outside the lab's results directory. This
+  is the hardening OpenEMR added to the bundled module in openemr/openemr#15177.
 
 # 2.0.0
 **Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer

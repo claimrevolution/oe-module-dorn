@@ -95,7 +95,6 @@ class ReceiveHl7Results
         $returnValue = new ReceiveResultsResponseModel();
         $resultPath = OEGlobalsBag::getInstance()->get('OE_SITE_DIR') . "/documents/procedure_results";
 
-        $orderNumber = $result->orderNumber;
         $patientId = $result->patientId;
 
         $returnValue->resultsGuid = $result->resultGuid;
@@ -140,7 +139,9 @@ class ReceiveHl7Results
 
         $logpath = OEGlobalsBag::getInstance()->get('OE_SITE_DIR') . "/documents/procedure_results/logs/$lab_npi";
         $prpath = $resultPath . '/' . $ppid . '-' . $lab_npi;
-        $file = "result_" . $orderNumber . ".hl7";
+        // The order number comes from the Labs API: never let it steer the path.
+        $orderNumber = $result->orderNumber ?? null;
+        $file = ResultFileName::forOrderNumber(is_int($orderNumber) || is_string($orderNumber) ? $orderNumber : null);
         $log = '';
 
         $msg = $this->validatePaths($resultPath);
