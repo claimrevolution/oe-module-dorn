@@ -1195,6 +1195,7 @@ class ReceiveHl7Results
     // Write all of the accumulated reports and their results.
     private function rhl7FlushMain(&$amain, $commentdelim = "\n")
     {
+        $orderIds = [];
         foreach ($amain as $arr) {
             if (!isset($amain[0]['rep']['procedure_order_id'])) {
                 if (!isset($arr['rep']['procedure_order_id'])) {
@@ -1203,6 +1204,10 @@ class ReceiveHl7Results
                     $arr['rep']['report_notes'] .= $amain[0]['rep']['report_notes'];
                     unset($amain[0]);
                 }
+            }
+            // Read before the insert: rhl7InsertRow() empties the row it is given.
+            if (!empty($arr['rep']['procedure_order_id'])) {
+                $orderIds[(int) $arr['rep']['procedure_order_id']] = true;
             }
             $procedure_report_id = $this->rhl7InsertRow($arr['rep'], 'procedure_report');
             foreach ($arr['res'] as $ares) {
@@ -1220,6 +1225,9 @@ class ReceiveHl7Results
 
                 $this->rhl7InsertRow($ares, 'procedure_result');
             }
+        }
+        foreach (array_keys($orderIds) as $orderId) {
+            OrderProgress::markIfComplete($orderId);
         }
     }
 

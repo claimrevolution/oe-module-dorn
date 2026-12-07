@@ -1,9 +1,32 @@
-# Unreleased
+# 2.0.1
+- **Order status follows the order.** A successful send moves the order from
+  Pending to **Routed**, and once every test on it has a final or corrected
+  result filed (by Retrieve or automatic import), the order is **Complete**.
+  Nothing moves an order backwards, and a Complete or Canceled order is never
+  changed. Orders sent before 2.0.1 keep their status until their next result.
+- **Send Test** on the Notifications card now says when it ran ("Test sent at
+  20:07:20 UTC: …"), so a second click visibly does something. It used to show
+  the same message as Turn On.
 - **Result files stay in the results directory.** The order number from the Labs API
   names the saved HL7 file (`result_<order number>.hl7`). It is now cut to its last
   path component, with anything but letters, digits, `.`, `_` and `-` replaced by `_`,
   so a crafted order number cannot write outside the lab's results directory. This
   is the hardening OpenEMR added to the bundled module in openemr/openemr#15177.
+- **Each test's diagnoses go under its own test.** In an order with several
+  tests, every test's OBR used to carry the diagnoses of all of them, so the lab
+  couldn't tell which diagnosis went with which test. The fix from
+  openemr/openemr#14267.
+- **notify.php touches nothing unless notifications are on.** It needs no
+  OpenEMR login, and it used to create or update the module's tables before
+  checking the token, even with the module disabled. It now answers 404, after
+  reading only two settings, unless the module is enabled and a webhook secret is
+  stored.
+- **The DORN test backfill can no longer be skipped.** Routes that predate
+  `mod_dorn_routes.dorn_environment` are marked DORN test the first time the module
+  updates its tables. If that update failed, or the request ended right after the column
+  was added, the next request found the column and never marked them, so those routes
+  skipped the environment checks on orders. The backfill now runs until the schema
+  version is recorded, and the version is recorded only after it succeeds.
 
 # 2.0.0
 **Breaking: sign-in moves from Azure AD B2C to ZITADEL.** The DORN API no longer

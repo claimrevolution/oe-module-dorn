@@ -86,7 +86,10 @@ $testNotifications = function (bool $recordUser) use (&$actionMessage, &$errorMe
         if ($recordUser || $recorded === null || $recorded === '') {
             WebhookSettings::setNoticeUser((string) SessionCompat::get('authUser', ''));
         }
-        $actionMessage = xlt("Notifications are on. The Labs API reached this OpenEMR and will tell it about new results, order updates and compendiums.");
+        // Turning on and a test both end here; a test gets its own message with the time, so a second click visibly did something.
+        $actionMessage = $recordUser
+            ? xlt("Notifications are on. The Labs API reached this OpenEMR and will tell it about new results, order updates and compendiums.")
+            : text(sprintf(xl("Test sent at %s UTC: the Labs API reached this OpenEMR and it answered. Notifications are on."), gmdate('H:i:s')));
         return;
     }
     $reason = is_object($test) ? trim((string) ($test->responseMessage ?? '')) : '';
